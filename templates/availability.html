@@ -1,702 +1,162 @@
-{% extends "base.html" %}
-{% block title %}Surgeon Availability & No Call Requests{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Requests & Availability{% endblock %}
 {% block head %}
-  <!-- FullCalendar Global Bundle CSS and JS -->
-  <link href="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.5/main.min.css" rel="stylesheet" />
-  <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.5/index.global.min.js"></script>
-  <!-- jQuery and Moment.js -->
-  <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/moment@2.29.1/min/moment.min.js"></script>
-  
-  <style>
-    h1, h2 {
-      margin-bottom: 10px;
-    }
-    .calendar-shell {
-      width: 100%;
-      max-width: 1200px;    
-      margin: 20px auto;
-      max-height: 68vh;
-      overflow: auto;
-      background: #fff;
-      border-radius: 8px;
-      box-shadow: 0 4px 8px rgba(0,0,0,0.1);
-    }
-    .calendar-shell .fc-scroller {
-      overflow: visible !important;
-    }
-    /* Increase the font size of the calendar day numbers */
-    .fc-daygrid-day-number {
-      font-size: 2rem; /* Adjust the size as needed */
-    }
-    .fc .fc-daygrid-day-frame {
-      min-height: 86px;
-    }
-    .fc .fc-daygrid-event {
-      font-size: 12px;
-      line-height: 1.2;
-      white-space: normal;
-    }
-    #availability-calendar {
-      border: none;
-      padding: 10px;
-    }
-    
-    /* Improved table styling */
-    table {
-      border-collapse: collapse;
-      width: 90%;
-      margin: 20px auto;
-      font-family: Arial, sans-serif;
-    }
-    th, td {
-      border: 1px solid #ddd;
-      padding: 10px;
-      text-align: center;
-    }
-    th {
-      background-color: #f8f8f8;
-      font-weight: bold;
-    }
-    
-    /* Styling for form elements */
-    button:not(.fc-button) {
-      padding: 8px 12px;
-      border: 1px solid #ccc;
-      border-radius: 4px;
-      background: #fff;
-      font-size: 16px;
-    }
-    button:not(.fc-button) {
-      cursor: pointer;
-      color: #333;
-      background-color: #e0f7fa;
-    }
-    button:not(.fc-button):hover {
-      background-color: #e6f7ff;
-    }
-    .fc .fc-button {
-      background: #fff;
-      border: 1px solid #9ca3af;
-      color: #1f2937;
-      text-transform: none;
-      font-weight: 600;
-      box-shadow: none;
-    }
-    .fc .fc-button:hover {
-      background: #f3f4f6;
-      border-color: #6b7280;
-      color: #111827;
-    }
-    .fc .fc-button-primary:not(:disabled).fc-button-active,
-    .fc .fc-button-primary:not(:disabled):active {
-      background: #1f2937;
-      border-color: #1f2937;
-      color: #fff;
-    }
-    .fc .fc-icon {
-      font-size: 1.15em;
-    }
-
-    /* Surgeon selector table */
-    .surgeon-grid { max-width:900px; margin:0 auto 20px; border:1px solid #ddd; border-radius:8px; overflow:hidden; background:#fff; }
-    .surgeon-grid-header { display:flex; background:#f5f5f5; border-bottom:1px solid #ddd; font-weight:700; font-size:13px; text-align:center; }
-    .surgeon-grid-header > div { flex:1; padding:8px 4px; border-right:1px solid #eee; }
-    .surgeon-grid-header > div:last-child { border-right:none; }
-    .surgeon-grid-body { display:flex; }
-    .surgeon-grid-col { flex:1; border-right:1px solid #eee; min-width:0; }
-    .surgeon-grid-col:last-child { border-right:none; }
-    .surgeon-cell { padding:6px 10px; font-size:13px; cursor:pointer; transition:background .12s; border-bottom:1px solid #f0f0f0; display:flex; align-items:center; gap:6px; }
-    .surgeon-cell:last-child { border-bottom:none; }
-    .surgeon-cell:hover { background:#e3f2fd; }
-    .surgeon-cell.selected { background:#bbdefb; font-weight:600; }
-    .surgeon-cell .cell-level { font-size:10px; color:#888; flex-shrink:0; }
-    .surgeon-cell .cell-name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .surgeon-cell .cell-level { display: none; }
-    .request-type-buttons {
-      display: flex;
-      justify-content: center;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin: 12px 0 8px 0;
-    }
-    .action-buttons {
-      display: flex;
-      justify-content: center;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin: 6px 0 10px 0;
-    }
-    .interval-buttons {
-      display: flex;
-      justify-content: center;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin: 6px 0 10px 0;
-    }
-    .request-controls {
-      position: sticky;
-      top: 8px;
-      z-index: 15;
-      background: var(--color-bg);
-      padding: 8px 0 6px;
-    }
-    .request-type-btn {
-      border-radius: 999px;
-      border: 1px solid #9ca3af;
-      background: #f9fafb;
-      color: #1f2937;
-      font-weight: 600;
-    }
-    .action-btn {
-      border-radius: 999px;
-      border: 1px solid #9ca3af;
-      background: #f9fafb;
-      color: #1f2937;
-      font-weight: 600;
-      padding: 8px 14px;
-    }
-    .action-btn:hover {
-      background: #eef2f7;
-    }
-    .action-btn.submit-btn {
-      background: #dcfce7;
-      border-color: #16a34a;
-      color: #14532d;
-    }
-    .action-btn.submit-btn:hover {
-      background: #bbf7d0;
-    }
-    .action-btn.delete-btn {
-      background: #fee2e2;
-      border-color: #dc2626;
-      color: #7f1d1d;
-    }
-    .action-btn.delete-btn:hover {
-      background: #fecaca;
-    }
-    .request-type-btn.active {
-      background: #1f2937;
-      color: #fff;
-      border-color: #1f2937;
-    }
-    .interval-btn {
-      border-radius: 999px;
-      border: 1px solid #9ca3af;
-      background: #f9fafb;
-      color: #1f2937;
-      font-weight: 600;
-      padding: 8px 14px;
-    }
-    .interval-btn.active {
-      background: #1f2937;
-      color: #fff;
-      border-color: #1f2937;
-    }
-    .sticky-month-indicator {
-      max-width: 1200px;
-      margin: 0 auto 6px auto;
-      text-align: left;
-      font-size: 14px;
-      color: #374151;
-      font-weight: 600;
-    }
-    .calendar-shell .fc-header-toolbar {
-      position: sticky;
-      top: 0;
-      z-index: 6;
-      background: #fff;
-      padding: 8px 6px;
-      border-bottom: 1px solid #e5e7eb;
-      margin-bottom: 10px;
-    }
-    .fc .fc-multimonth-title {
-      position: sticky;
-      top: 0;
-      z-index: 3;
-      background: #fff;
-      padding: 6px 4px;
-    }
-    .calendar-legend {
-      max-width: 1200px;
-      margin: 0 auto 10px auto;
-      display: flex;
-      justify-content: center;
-      flex-wrap: wrap;
-      gap: 10px;
-      font-size: 13px;
-      color: #374151;
-    }
-    .legend-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: #fff;
-      border: 1px solid #e5e7eb;
-      border-radius: 999px;
-      padding: 6px 10px;
-    }
-    .legend-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      border: 1px solid #888;
-      display: inline-block;
-      flex-shrink: 0;
-    }
-    @media (max-width: 768px) {
-      .surgeon-cell {
-        align-items: flex-start;
-      }
-      .surgeon-cell .cell-name {
-        white-space: normal;
-        overflow: visible;
-        text-overflow: clip;
-        overflow-wrap: anywhere;
-      }
-      .calendar-shell {
-        margin: 10px auto;
-        max-height: 72vh;
-      }
-      #availability-calendar {
-        padding: 6px;
-      }
-      .sticky-month-indicator {
-        font-size: 12px;
-      }
-      .fc-daygrid-day-number {
-        font-size: 1.1rem;
-      }
-      .fc .fc-daygrid-day-frame {
-        min-height: 74px;
-      }
-      .fc .fc-daygrid-event {
-        font-size: 10px;
-      }
-      .fc .fc-toolbar.fc-header-toolbar {
-        gap: 6px;
-      }
-      .fc .fc-toolbar-title {
-        font-size: 1rem;
-      }
-      .fc .fc-button {
-        font-size: 0.75rem;
-        padding: 0.25em 0.5em;
-      }
-    }
-  </style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/request_calendar.css') }}">
 {% endblock %}
 {% block content %}
-  <h1 style="text-align: center;">Surgeon Availability & No Call Requests</h1>
-  <p style="text-align:center; margin:8px 0 0; font-size:14px; color:#555;">First time here? See the <a href="{{ url_for('user_help') }}">help page</a> for a short tour and step-by-step instructions.</p>
-  <br>
-  <!-- Surgeon selection grid: columns = teams, rows ordered by call level -->
-  <p style="text-align:center; margin-bottom:8px; font-size:14px; color:#555;">Select a surgeon to view or submit requests:</p>
-  <div class="surgeon-grid" id="surgeonGrid">
-    {% set level_order = {'1A':0,'1B':1,'2A':2,'2B':3,'3':4,'4':5} %}
-    {% set teams = surgeons | map(attribute='team') | select('string') | unique | sort | list %}
-    {% if teams | length == 0 %}{% set teams = [''] %}{% endif %}
-    <div class="surgeon-grid-header">
-      {% for t in teams %}
-      <div>{{ t if t else 'No Team' }}</div>
-      {% endfor %}
-    </div>
-    <div class="surgeon-grid-body">
-      {% for t in teams %}
-      <div class="surgeon-grid-col">
-        {% set ns = namespace(team_surgeons=[]) %}
-        {% for s in surgeons %}
-          {% if (s.team or '') == (t or '') %}
-            {% set lvls = s.call_levels.split(',') if s.call_levels else [] %}
-            {% set ns2 = namespace(best=99) %}
-            {% for l in lvls %}
-              {% set lv = level_order.get(l.strip(), 99) %}
-              {% if lv < ns2.best %}{% set ns2.best = lv %}{% endif %}
-            {% endfor %}
-            {% set ns.team_surgeons = ns.team_surgeons + [(ns2.best, s)] %}
-          {% endif %}
-        {% endfor %}
-        {% for rank, s in ns.team_surgeons | sort(attribute='0') %}
-        <div class="surgeon-cell{% if selected_surgeon_id and s.id == selected_surgeon_id %} selected{% endif %}"
-             data-sid="{{ s.id }}" onclick="selectSurgeon({{ s.id }})">
-          <span class="cell-name">{{ s.name }}</span>
+<main class="rq-page" id="requestCalendar" data-calendar-url="{{ url_for('cohort_availability_data') }}"{% if saved_panel %} data-panel="saved"{% endif %}>
+  <header class="rq-header">
+    <h1>Requests &amp; availability</h1>
+    <details class="rq-surgeon-picker" id="rqSurgeonPicker"{% if not selected_surgeon %} open{% endif %}>
+      <summary>
+        {% if selected_surgeon %}<span class="rq-surgeon-label">Surgeon</span>{% endif %}
+        <strong>{{ selected_surgeon.name if selected_surgeon else 'Choose a surgeon' }}</strong>
+      </summary>
+      <form class="rq-surgeon-form" id="rqSurgeonForm" method="get" action="{{ url_for('availability') }}">
+        <input type="hidden" name="year" value="{{ year }}">
+        <input type="hidden" name="month" value="{{ month }}">
+        {% if surgeon_teams %}
+        <div class="rq-surgeon-grid">
+          {% for team, surgeons in surgeon_teams %}
+          <section class="rq-team" aria-labelledby="rqTeam{{ loop.index }}">
+            <h2 id="rqTeam{{ loop.index }}">{{ team or 'No team' }}</h2>
+            <ul>
+              {% for surgeon in surgeons %}
+              <li><button type="submit" name="surgeon_id" value="{{ surgeon.id }}"{% if surgeon.id == selected_surgeon_id %} aria-current="true"{% endif %}>{{ surgeon.name }}</button></li>
+              {% endfor %}
+            </ul>
+          </section>
+          {% endfor %}
         </div>
-        {% endfor %}
-      </div>
-      {% endfor %}
-    </div>
-  </div>
-  <!-- Hidden form for surgeon selection (replaces old select+submit) -->
-  <form id="surgeonSelectForm" method="get" action="{{ url_for('availability') }}" style="display:none;">
-    <input type="hidden" name="surgeon_id" id="surgeon_id_get" value="{{ selected_surgeon_id or '' }}">
-  </form>
-  <script>
-    function selectSurgeon(sid) {
-      document.getElementById('surgeon_id_get').value = sid;
-      document.getElementById('surgeonSelectForm').submit();
-    }
-  </script>
+        {% else %}
+        <p class="rq-note">No surgeons available.</p>
+        {% endif %}
+        {% if selected_surgeon %}<button class="rq-link rq-availability-only" type="submit" name="surgeon_id" value="">View availability only</button>{% endif %}
+      </form>
+    </details>
+  </header>
 
   {% if deadline_dt %}
-    <div style="max-width: 900px; margin: 0 auto 20px auto; padding: 12px; border-radius: 6px; background-color: #f0f4ff; border: 1px solid #c3d4ff;">
-      Requests for <strong>{{ deadline_next_month_label }}</strong> close on
-      <strong>{{ deadline_dt.strftime("%b %d, %Y %H:%M") }}</strong>.
-      {% if deadline_blocked %}
-        The deadline has passed for standard submissions.
-      {% elif deadline_passed %}
-        Deadline passed, admin override active.
-      {% endif %}
-    </div>
-  {% endif %}
-  
-  {% if selected_surgeon_id %}
+  <p class="rq-deadline{% if deadline_blocked %} is-closed{% endif %}">
     {% if deadline_blocked %}
-      <div style="text-align:center; margin-bottom: 20px; color:#a94442; background:#fbe3e4; padding:15px; border:1px solid #f5c2c7; border-radius:8px;">
-        New unavailability requests for {{ deadline_next_month_label }} are closed. You may still submit requests for later months.
-      </div>
+      <strong>{{ deadline_next_month_label }} requests are closed.</strong> Later months are open.
+    {% else %}
+      {{ deadline_next_month_label }} requests {% if deadline_passed %}closed{% else %}close{% endif %} on
+      <strong>{{ deadline_dt.strftime('%d %b, %H:%M') }} Hong Kong time.</strong>
+      {% if deadline_passed %}Administrator override is active.{% endif %}
     {% endif %}
-    <!-- Section for submitting a new availability / no call request -->
-    <form method="post" action="{{ url_for('availability') }}" id="availabilityForm" style="text-align: center; margin-bottom: 20px;">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <!-- Use the initially selected surgeon -->
-      <input type="hidden" name="surgeon_id" value="{{ selected_surgeon_id }}">
-      <p>Applying as: {{ surgeon_name }}</p>
-      <div class="request-controls">
-        <div class="request-type-buttons" id="requestTypeButtons">
-          <button type="button" class="request-type-btn active" data-request-type="unavailable">Unavailable</button>
-          <button type="button" class="request-type-btn" data-request-type="no_call">No Call Request</button>
-          <button type="button" class="request-type-btn" data-request-type="study_leave">Study Leave</button>
-        </div>
-        <div class="action-buttons">
-          <button type="submit" class="action-btn submit-btn">Submit Request</button>
-          <button type="button" id="deleteButton" class="action-btn delete-btn">Delete Selected Requests</button>
-        </div>
-        <div class="interval-buttons" id="intervalButtons">
-          <button type="button" class="interval-btn active" data-half="h1">Jan - Jun</button>
-          <button type="button" class="interval-btn" data-half="h2">Jul - Dec</button>
-        </div>
-      </div>
-      <input type="hidden" name="request_type" id="request_type_input" value="unavailable">
-      <p style="margin: 6px 0 2px 0; color: #4b5563; font-size: 13px;">
-        Select dates to submit a new request. Click existing request blocks to select them for deletion.
-      </p>
-      <div class="calendar-legend">
-        <span class="legend-chip"><span class="legend-dot" style="background:#ffcccc;"></span>Unavailable request</span>
-        <span class="legend-chip"><span class="legend-dot" style="background:#cce5ff;"></span>No Call request</span>
-        <span class="legend-chip"><span class="legend-dot" style="background:#d5f5e3;"></span>Study Leave request</span>
-        <span class="legend-chip"><span class="legend-dot" style="background:#396344;"></span>New selection to submit</span>
-        <span class="legend-chip"><span class="legend-dot" style="background:#ffffff; border:2px solid red;"></span>Marked for deletion</span>
-      </div>
-      <div class="calendar-shell">
-        <div class="sticky-month-indicator" id="stickyMonthIndicator">Viewing month:</div>
-        <div id="availability-calendar"></div>
-      </div>
-      <!-- Hidden field to capture selected dates (as a JSON array) -->
-      <input type="hidden" id="start_date" name="selected_dates">
-    </form>
-    
-    <!-- Hidden form to submit deletion requests -->
-    <form id="deleteForm" method="post" action="{{ url_for('delete_availability') }}" style="display:none;">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="surgeon_id" value="{{ selected_surgeon_id }}">
-      <!-- This hidden field will hold a JSON array describing the events to delete -->
-      <input type="hidden" id="delete_requests" name="delete_requests">
-    </form>
-  {% else %}
-    <p style="text-align: center;">Please select a surgeon to view their requests and apply.</p>
+  </p>
   {% endif %}
-  
-  <script>
-    document.addEventListener('DOMContentLoaded', function() {
-      {% if selected_surgeon_id %}
-        var requestTypeButtons = document.getElementById('requestTypeButtons');
-        var requestTypeInput = document.getElementById('request_type_input');
-        if (requestTypeButtons && requestTypeInput) {
-          requestTypeButtons.addEventListener('click', function(evt) {
-            var btn = evt.target.closest('.request-type-btn');
-            if (!btn) {
-              return;
-            }
-            document.querySelectorAll('.request-type-btn').forEach(function(item) {
-              item.classList.toggle('active', item === btn);
-            });
-            requestTypeInput.value = btn.getAttribute('data-request-type') || '';
-          });
-        }
 
-        function updateSelectedDatesField(selectedDates) {
-          var selectedField = document.getElementById('start_date');
-          if (selectedField) {
-            selectedField.value = JSON.stringify(selectedDates);
-          }
-        }
+  <div class="rq-mobile-switch" role="group" aria-label="Request panel">
+    <button type="button" id="rqNewTab" aria-pressed="{{ 'false' if saved_panel else 'true' }}">New request</button>
+    <button type="button" id="rqSavedTab" aria-pressed="{{ 'true' if saved_panel else 'false' }}">My requests</button>
+  </div>
 
-        var typeStyles = {
-          unavailable: { title: 'Unavailable', color: '#ffcccc' },
-          no_call: { title: 'No Call', color: '#cce5ff' },
-          study_leave: { title: 'Study Leave', color: '#d5f5e3' }
-        };
-
-        // Build an array of events from your "events" structure.
-        var existingEvents = [
-          {% if events %}
-            {% for req_type, ranges in events.items() %}
-              {% for range in ranges %}
-                {
-                  id: "{{ req_type }}-{{ range.start }}",
-                  title: "{{ req_type }}",
-                  start: "{{ range.start }}",
-                  // FullCalendar expects an exclusive end date so we add one day.
-                  end: moment("{{ range.end }}", "YYYY-MM-DD").add(1, 'days').format("YYYY-MM-DD"),
-                  reqType: "{{ req_type }}",
-                  isExistingRequest: true
-                },
-              {% endfor %}
-            {% endfor %}
-          {% endif %}
-        ];
-        
-        // Assign colors and readable titles based on request type.
-        existingEvents = existingEvents.map(function(evt) {
-          var style = typeStyles[evt.reqType] || { title: evt.reqType, color: '#e5e7eb' };
-          evt.backgroundColor = style.color;
-          evt.borderColor = style.color;
-          evt.textColor = "#000";
-          evt.title = style.title;
-          return evt;
-        });
-        
-        var selectedDates = [];
-        var selectedForDeletion = [];
-        var upcomingMonthStart = moment().add(1, 'month').startOf('month').format('YYYY-MM-DD');
-        var upcomingMoment = moment(upcomingMonthStart);
-        var initialHalf = upcomingMoment.month() < 6 ? 'h1' : 'h2';
-        var initialHalfStart = initialHalf === 'h1'
-          ? upcomingMoment.clone().startOf('year')
-          : upcomingMoment.clone().startOf('year').add(6, 'months');
-        var stickyMonthIndicator = document.getElementById('stickyMonthIndicator');
-        var intervalButtonsEl = document.getElementById('intervalButtons');
-        var calendarShellEl = document.querySelector('.calendar-shell');
-
-        function toggleNewDateSelection(calendar, clickedDate) {
-          var selectionEventId = "selected-" + clickedDate;
-          var index = selectedDates.indexOf(clickedDate);
-          if(index === -1){
-            selectedDates.push(clickedDate);
-            calendar.addEvent({
-              id: selectionEventId,
-              start: clickedDate,
-              allDay: true,
-              display: 'background',
-              backgroundColor: '#396344',
-              overlap: true,
-              selectionKind: 'new_request'
-            });
-          } else {
-            selectedDates.splice(index, 1);
-            var selectionEvent = calendar.getEventById(selectionEventId);
-            if(selectionEvent){
-              selectionEvent.remove();
-            }
-          }
-          updateSelectedDatesField(selectedDates);
-        }
-
-        function setDeleteEventStyle(event, selected) {
-          var reqType = event.extendedProps.reqType;
-          var baseColor = (typeStyles[reqType] || { color: '#e5e7eb' }).color;
-          event.setProp('backgroundColor', baseColor);
-          if (selected) {
-            event.setProp('borderColor', 'red');
-            event.setProp('textColor', 'red');
-          } else {
-            event.setProp('borderColor', baseColor);
-            event.setProp('textColor', '#000');
-          }
-        }
-
-        function scrollCalendarToUpcomingMonth() {
-          if (!calendarShellEl) {
-            return;
-          }
-          var monthPrefix = moment(upcomingMonthStart).format('YYYY-MM') + '-';
-          var targetDay = availabilityCalendarEl.querySelector('.fc-daygrid-day[data-date^="' + monthPrefix + '"]');
-          if (targetDay) {
-            targetDay.scrollIntoView({ block: 'start', behavior: 'auto' });
-          }
-        }
-
-        function setActiveInterval(half) {
-          if (!intervalButtonsEl) {
-            return;
-          }
-          intervalButtonsEl.querySelectorAll('.interval-btn').forEach(function(btn) {
-            btn.classList.toggle('active', btn.getAttribute('data-half') === half);
-          });
-        }
-
-        function setRangeToHalf(half) {
-          var baseYear = availabilityCalendar.getDate().getFullYear();
-          var rangeStart = half === 'h1'
-            ? moment({ year: baseYear, month: 0, date: 1 })
-            : moment({ year: baseYear, month: 6, date: 1 });
-          availabilityCalendar.changeView('multiMonthSix', rangeStart.format('YYYY-MM-DD'));
-          window.requestAnimationFrame(function() {
-            scrollCalendarToMonth(rangeStart.format('YYYY-MM-DD'));
-          });
-        }
-
-        function scrollCalendarToMonth(monthStartIso) {
-          var monthPrefix = moment(monthStartIso).format('YYYY-MM') + '-';
-          var targetDay = availabilityCalendarEl.querySelector('.fc-daygrid-day[data-date^="' + monthPrefix + '"]');
-          if (targetDay) {
-            targetDay.scrollIntoView({ block: 'start', behavior: 'auto' });
-          }
-        }
-
-        function updateStickyMonthIndicator() {
-          if (!calendarShellEl || !stickyMonthIndicator) {
-            return;
-          }
-          var shellTop = calendarShellEl.getBoundingClientRect().top + 42;
-          var monthBlocks = availabilityCalendarEl.querySelectorAll('.fc-multimonth-month');
-          var chosenMonth = null;
-
-          monthBlocks.forEach(function(block) {
-            var rect = block.getBoundingClientRect();
-            if (rect.top <= shellTop) {
-              chosenMonth = block;
-            }
-          });
-          if (!chosenMonth && monthBlocks.length) {
-            chosenMonth = monthBlocks[0];
-          }
-          if (!chosenMonth) {
-            stickyMonthIndicator.textContent = "Viewing month: " + moment(availabilityCalendar.getDate()).format('MMMM YYYY');
-            return;
-          }
-
-          var dayCell = chosenMonth.querySelector('.fc-daygrid-day[data-date]');
-          if (!dayCell) {
-            return;
-          }
-          var monthLabel = moment(dayCell.getAttribute('data-date')).format('MMMM YYYY');
-          stickyMonthIndicator.textContent = "Viewing month: " + monthLabel;
-        }
-
-        var isPhoneLayout = window.matchMedia('(max-width: 768px)').matches;
-        var availabilityCalendarEl = document.getElementById('availability-calendar');
-        var availabilityCalendar = new FullCalendar.Calendar(availabilityCalendarEl, {
-          initialView: 'multiMonthSix',
-          initialDate: initialHalfStart.format('YYYY-MM-DD'),
-          views: {
-            multiMonthSix: {
-              type: 'multiMonth',
-              duration: { months: 6 },
-              multiMonthMaxColumns: isPhoneLayout ? 1 : 3
-            }
-          },
-          buttonText: {
-            today: 'Today',
-            prev: '‹ Prev',
-            next: 'Next ›',
-            dayGridMonth: 'Month',
-            multiMonthSix: '6 Months'
-          },
-          headerToolbar: {
-            left: 'prev,next today',
-            center: 'title',
-            right: 'multiMonthSix,dayGridMonth'
-          },
-          height: 'auto',
-          contentHeight: 'auto',
-          expandRows: true,
-          dayMaxEventRows: false,
-          dayMaxEvents: false,
-          events: existingEvents,
-          datesSet: function() {
-            window.requestAnimationFrame(function() {
-              updateStickyMonthIndicator();
-            });
-          },
-          dateClick: function(info) {
-            toggleNewDateSelection(availabilityCalendar, info.dateStr);
-          },
-          eventClick: function(info) {
-            var event = info.event;
-            if (!event.extendedProps.isExistingRequest) {
-              return;
-            }
-            // Check if the event is already selected.
-            var index = selectedForDeletion.findIndex(function(e) { return e.id === event.id; });
-            if(index === -1) {
-              // Mark as selected and update styling.
-              selectedForDeletion.push({
-                id: event.id,
-                reqType: event.extendedProps.reqType,
-                start: event.startStr,
-                // Adjust end date on submission (subtract one day)
-                end: moment(event.end).subtract(1, 'days').format("YYYY-MM-DD")
-              });
-              setDeleteEventStyle(event, true);
-            } else {
-              // Deselect this event.
-              selectedForDeletion.splice(index, 1);
-              setDeleteEventStyle(event, false);
-            }
-          }
-        });
-        availabilityCalendar.render();
-        setActiveInterval(initialHalf);
-        scrollCalendarToUpcomingMonth();
-        updateStickyMonthIndicator();
-        updateSelectedDatesField(selectedDates);
-
-        if (calendarShellEl) {
-          calendarShellEl.addEventListener('scroll', function() {
-            window.requestAnimationFrame(updateStickyMonthIndicator);
-          });
-        }
-
-        if (intervalButtonsEl) {
-          intervalButtonsEl.addEventListener('click', function(evt) {
-            var btn = evt.target.closest('.interval-btn');
-            if (!btn) {
-              return;
-            }
-            var nextHalf = btn.getAttribute('data-half');
-            setActiveInterval(nextHalf);
-            setRangeToHalf(nextHalf);
-          });
-        }
-
-        var availabilityForm = document.getElementById('availabilityForm');
-        if (availabilityForm) {
-          availabilityForm.addEventListener('submit', function(event) {
-            if (!requestTypeInput || !requestTypeInput.value) {
-              event.preventDefault();
-              alert('Please choose a request type button before submitting.');
-              return;
-            }
-            if (!selectedDates.length) {
-              event.preventDefault();
-              alert('Please select at least one date on the calendar.');
-            }
-          });
-        }
-        
-        // Handler for the Delete button click.
-        document.getElementById('deleteButton').addEventListener('click', function() {
-          if(selectedForDeletion.length === 0) {
-            alert("No requests selected for deletion.");
-            return;
-          }
-          if(confirm("Are you sure you want to delete the selected requests?")) {
-            document.getElementById('delete_requests').value = JSON.stringify(selectedForDeletion);
-            document.getElementById('deleteForm').submit();
-          }
-        });
+  <div class="rq-layout">
+    <section class="rq-panel rq-fields" aria-labelledby="rqNewTitle">
+      <h2 id="rqNewTitle">New request</h2>
+      {% if not selected_surgeon_id %}
+      <p class="rq-note">Choose a surgeon to make a request.</p>
       {% endif %}
-    });
-  </script>
+      <form id="rqRequestForm" method="post" action="{{ url_for('availability') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="surgeon_id" value="{{ selected_surgeon_id or '' }}">
+        <input type="hidden" name="year" value="{{ year }}">
+        <input type="hidden" name="month" value="{{ month }}">
+        <input type="hidden" name="cohort" value="{{ calendar_state.cohort }}">
+        <input type="hidden" name="selected_dates" id="rqSelectedDates">
+        <fieldset class="rq-type-field"{% if not selected_surgeon_id %} disabled{% endif %}>
+          <legend>Request type</legend>
+          <div class="rq-types">
+            {% for kind, label in request_labels.items() %}
+            <label><input type="radio" name="request_type" value="{{ kind }}"{% if loop.first %} checked{% endif %}><span>{{ label }}</span></label>
+            {% endfor %}
+          </div>
+        </fieldset>
+        <div class="rq-date-fields">
+          <label for="rqFrom">From<input type="date" id="rqFrom" class="form-control"{% if not selected_surgeon_id %} disabled{% endif %}></label>
+          <label for="rqThrough">Through<input type="date" id="rqThrough" class="form-control"{% if not selected_surgeon_id %} disabled{% endif %}></label>
+        </div>
+      </form>
+    </section>
+
+    <section class="rq-panel rq-calendar" aria-label="Monthly request and availability calendar">
+      <header class="rq-calendar-toolbar">
+        <div class="rq-month-navigation">
+          <button type="button" class="btn btn-ghost" id="rqPrev" aria-label="Previous month">‹</button>
+          <input type="month" class="form-control" id="rqMonth" aria-label="Calendar month" value="{{ calendar_state.month }}">
+          <button type="button" class="btn btn-ghost" id="rqNext" aria-label="Next month">›</button>
+        </div>
+        <label class="rq-cohort" for="rqCohort"><span>Availability group</span>
+          <select class="form-control" id="rqCohort">
+            {% for key, label in cohorts.items() %}
+            <option value="{{ key }}"{% if key == calendar_state.cohort %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </header>
+      <p class="rq-calendar-hint">Select days or enter a date range. Tap an availability count to see who is available.</p>
+      <div class="rq-weekdays" aria-hidden="true">{% for day in ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'] %}<span>{{ day }}</span>{% endfor %}</div>
+      <div class="rq-month-grid" id="rqMonthGrid"></div>
+      <footer class="rq-calendar-footer">
+        <div class="rq-legend" aria-label="Calendar legend">
+          {% for kind, label in request_labels.items() %}<span><i class="rq-swatch rq-{{ kind }}"></i>{{ label }}</span>{% endfor %}
+          <span><i class="rq-swatch rq-no_call rq-auto-key"></i>Auto no call</span>
+          <span><i class="rq-swatch rq-selected-key"></i>Draft dates</span>
+        </div>
+        <p class="rq-note">Counts are based on saved leave and no-call requests.</p>
+        <div class="rq-load-state"><p id="rqAvailabilityStatus" class="rq-note" role="status"></p><button type="button" id="rqRetry" class="btn btn-ghost btn-sm" hidden>Retry</button></div>
+      </footer>
+      <noscript><p class="rq-note rq-noscript">Enable JavaScript to select dates and check availability.</p></noscript>
+    </section>
+
+    <section class="rq-panel rq-review" aria-label="Review new request">
+      <div class="rq-review-heading">
+        <strong id="rqSelectionSummary" aria-live="polite">No dates selected</strong>
+        <button type="button" class="rq-link" id="rqClear" hidden>Clear</button>
+      </div>
+      <p id="rqRequestError" class="rq-error" role="alert" hidden></p>
+      <div class="rq-impact" id="rqImpact" hidden>
+        <h3 id="rqImpactHeading">Availability after request</h3>
+        <ul id="rqImpactList"></ul>
+        <p class="rq-note" id="rqImpactMore" hidden></p>
+      </div>
+      <div class="rq-auto-preview" id="rqAutoPreview" hidden>
+        <strong id="rqAutoHeading">Automatic no call</strong>
+        <p id="rqAutoDates"></p>
+      </div>
+      <button class="btn btn-primary rq-submit" id="rqSubmit" type="submit" form="rqRequestForm" disabled>Submit request</button>
+    </section>
+
+    <section class="rq-panel rq-saved" id="rqSaved" aria-labelledby="rqSavedTitle">
+      <header><h2 id="rqSavedTitle">My requests</h2><span id="rqSavedMonth" class="rq-note"></span></header>
+      <p class="rq-note" id="rqSavedEmpty">{% if selected_surgeon_id %}No saved requests this month.{% else %}Choose a surgeon to see saved requests.{% endif %}</p>
+      <form id="rqDeleteForm" method="post" action="{{ url_for('delete_availability') }}" hidden>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="surgeon_id" value="{{ selected_surgeon_id or '' }}">
+        <input type="hidden" name="year" value="{{ year }}">
+        <input type="hidden" name="month" value="{{ month }}">
+        <input type="hidden" name="cohort" value="{{ calendar_state.cohort }}">
+        <input type="hidden" name="delete_requests" id="rqDeleteRequests">
+        <ul class="rq-saved-list" id="rqSavedList"></ul>
+        <button class="btn btn-ghost btn-sm" id="rqRemove" type="submit" disabled>Remove selected</button>
+      </form>
+    </section>
+  </div>
+
+  <dialog class="rq-availability-dialog" id="rqDayDialog" aria-labelledby="rqDayTitle">
+    <form method="dialog">
+      <header><h2 id="rqDayTitle"></h2><button type="submit" class="btn btn-ghost">Close</button></header>
+      <p id="rqDayGroup" class="rq-note"></p>
+      <div class="rq-detail-columns">
+        <section><h3 id="rqAvailableTitle">Available</h3><ul id="rqAvailableNames"></ul></section>
+        <section><h3 id="rqRequestedTitle">Have requests</h3><ul id="rqRequestedNames"></ul></section>
+      </div>
+      <p class="rq-day-requests rq-note" id="rqDayRequests" hidden></p>
+    </form>
+  </dialog>
+</main>
+<script id="requestCalendarState" type="application/json">{{ calendar_state | tojson }}</script>
+<script defer src="{{ url_for('static', filename='js/request_calendar.js') }}"></script>
 {% endblock %}

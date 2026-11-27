@@ -1,0 +1,12 @@
+**
+!requirements.txt
+!app.py
+!helper.py
+!request_calendar.py
+!scheduler.py
+!scheduling_rules.py
+!scheduling_workspace.py
+!static/
+!static/**
+!templates/
+!templates/**

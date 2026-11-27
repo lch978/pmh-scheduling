@@ -1,8 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Surgeon Call Statistics{% endblock %}
 {% block head %}
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.7.1/chart.min.css" integrity="sha512-/IUus8nlnTp2Rgh1F6PGEY8IhkIj+sD7vjJnFmjOoDaNeagKBItlEVcUB4fFYo0EpwN/mNKRZP5eL55N8PRvZA==" crossorigin="anonymous" referrerpolicy="no-referrer" />
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.7.1/chart.min.js" integrity="sha512-/IOU2pcehWmqGa2nhPnMo+U4HBnMb5cl61IY8OrVj6IblHKR5/s8v9fcZGIq5geNz6c4uUKgRu+4sS8M52f2WA==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="{{ url_for('static', filename='vendor/chart-3.7.1.min.js') }}"></script>
   <style>
     .stats-table { margin-top: 20px; }
     /* Background colors per group rank (page-specific legend) */
