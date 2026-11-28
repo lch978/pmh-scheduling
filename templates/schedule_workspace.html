@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Scheduling Workspace{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/schedule_workspace.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/schedule_workspace_mobile.css') }}">
+{% endblock %}
+{% block content %}
+<div class="schedule-workspace" id="scheduleWorkspace">
+  <div class="sw-environment"><span class="sw-dot"></span><strong>Local test copy</strong><span>Connected to your shared Supabase database. Saving, publishing and changing settings update the shared records.</span></div>
+  <header class="sw-header">
+    <div><p class="sw-eyebrow">PMH · CALL LIST</p><div class="sw-title-line"><h1>Scheduling workspace</h1><span id="phoneStatusHost" class="sw-phone-only"></span></div><p class="sw-subtitle">Build the month, check the balance, and publish with the full picture.</p></div>
+    <div id="phonePeriodHost" class="sw-phone-only"></div>
+    <div class="sw-actions">
+      <button type="button" id="generateButton" class="btn btn-primary" disabled>Generate schedule</button>
+      <button type="button" id="phoneSetupButton" class="btn btn-ghost sw-phone-only" aria-controls="workspaceSetup" aria-expanded="false">Setup</button>
+      <div class="sw-save-actions"><button type="button" id="saveDraftButton" class="btn btn-ghost" disabled>Save draft</button><button type="button" id="publishButton" class="btn btn-success" disabled>Review &amp; publish</button></div>
+    </div>
+  </header>
+  <div id="workspaceMessage" class="sw-message" hidden><span id="workspaceMessageText" role="status" aria-live="polite"></span><button type="button" id="dismissWorkspaceMessage" class="sw-icon-button" aria-label="Dismiss message">×</button></div>
+  <section id="solveProgress" class="sw-progress" aria-live="polite" hidden><div><strong id="solveStage">Generating…</strong><p id="solveDetail">Coverage first, then your scheduling priorities.</p></div><div class="sw-progress-track"><span></span></div><button type="button" id="cancelSolveButton" class="btn btn-ghost btn-sm">Stop</button></section>
+  <div id="phoneMetricsHost" class="sw-phone-only"></div>
+  <div id="phoneTabsHost" class="sw-phone-only"></div>
+  <div class="sw-layout">
+    <aside class="sw-setup sw-panel" id="workspaceSetup" aria-label="Schedule setup">
+      <div class="sw-panel-heading"><h2 class="sw-desktop-only">Month &amp; version</h2><h2 class="sw-phone-only">Setup</h2><span id="desktopStatusHost"><span id="scheduleStatus" class="sw-chip">Loading</span></span><button type="button" id="closePhoneSetup" class="btn btn-ghost sw-phone-only">Done</button></div>
+      <div id="desktopPeriodHost">
+        <div id="workspacePeriod" class="sw-period">
+          <label class="sw-field" for="scheduleMonth"><span>Schedule month</span><input type="month" id="scheduleMonth" class="form-control" value="{{ '%04d-%02d'|format(year|default(2026), month|default(1)) }}"></label>
+          <button type="button" id="loadMonthButton" class="btn btn-ghost sw-full">Open month</button>
+          <label class="sw-field" for="versionSelect"><span>Saved version</span><select id="versionSelect" class="form-control"><option value="">New / unsaved schedule</option></select></label>
+        </div>
+      </div>
+      <label class="sw-field" for="versionName">Version name<input type="text" id="versionName" class="form-control" maxlength="160" placeholder="e.g. November draft 1"></label>
+      <label class="sw-check"><input type="checkbox" id="overwriteVersion"> Update selected version</label>
+      <p class="sw-note">Leave unchecked to save a new version. Publishing makes it the public call list for this month.</p>
+      <div class="sw-divider"></div>
+      <div class="sw-panel-heading"><h2>Generation</h2><span class="sw-chip" id="lockedCount">0 fixed</span></div>
+      <label class="sw-field" for="solveSeconds">Time allowance<select id="solveSeconds" class="form-control"><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option></select></label>
+      <p class="sw-note">Lock assignments to keep them when generating again in this workspace. Locks reset on reload; use Preassignment to save monthly fixed duties. All rule exceptions appear in Warnings.</p>
+      <button type="button" id="clearLocksButton" class="btn btn-ghost btn-sm sw-full">Clear generation locks</button>
+      <details id="priorDetails" class="sw-details"><summary>Previous month <span id="priorStatus" class="sw-chip">Checking</span></summary><p class="sw-note" id="priorSource"></p><div id="priorEditor"></div><label class="sw-check" id="priorEmptyLabel"><input type="checkbox" id="priorConfirmedEmpty"> Confirm unfilled prior dates had no calls</label><button type="button" id="savePriorButton" class="btn btn-ghost btn-sm sw-full">Save prior-month check</button></details>
+      <div id="phoneFilterHost" class="sw-phone-only"></div>
+      <div id="phoneExportHost" class="sw-phone-only"></div>
+      <div class="sw-divider"></div>
+      <a class="sw-link" href="{{ url_for('scheduling_priorities') }}">Scheduling priorities <span aria-hidden="true">↗</span></a>
+      <a class="sw-link" href="{{ url_for('preassignment') }}">Monthly preassignments <span aria-hidden="true">↗</span></a>
+      <a class="sw-link" href="{{ url_for('config_max_calls') }}">Maximum calls <span aria-hidden="true">↗</span></a>
+      <a class="sw-link" href="{{ url_for('availability') }}">Requests &amp; leave <span aria-hidden="true">↗</span></a>
+    </aside>
+    <section class="sw-roster sw-panel" id="panelRoster" aria-labelledby="rosterTitle">
+      <div class="sw-roster-toolbar"><div><h2 id="rosterTitle">Monthly call list</h2><p id="rosterSubtitle" class="sw-note">Loading schedule…</p></div><div id="desktopFilterHost"><label class="sw-field sw-filter" id="surgeonFilterField" for="surgeonFilter">Highlight surgeon<select class="form-control" id="surgeonFilter"><option value="">All surgeons</option></select></label></div></div>
+      <p class="sw-note sw-availability-note">Open a name to see availability: available first, then no call (yellow), then unavailable (grey). All remain selectable for manual overrides.</p>
+      <div id="desktopMetricsHost"><div class="sw-metrics" id="workspaceMetrics"><div><span class="sw-metric-label">Required coverage</span><strong id="coverageMetric">—</strong></div><div><span class="sw-metric-label">Groups within target</span><strong id="fairnessMetric">—</strong></div><div class="sw-metric-warnings"><span class="sw-metric-label">Outstanding warnings</span><strong id="warningMetric">—</strong></div><div class="sw-metric-validation"><span class="sw-metric-label">Validation</span><strong id="validationMetric" class="sw-small-value" role="status">Waiting</strong></div></div></div>
+      <details class="sw-phone-only sw-phone-month" id="phoneMonth" open hidden>
+        <summary><strong>Month overview</strong><span class="sw-phone-collapse"></span></summary>
+        <div class="sw-phone-weekdays" aria-hidden="true">{% for day in ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] %}<span>{{ day }}</span>{% endfor %}</div>
+        <div class="sw-phone-calendar" id="phoneCalendar" role="group" aria-label="Select a date"></div>
+        <div class="sw-phone-calendar-key"><span><i class="sw-phone-mark hard"></i>Mandatory warning</span><span><i class="sw-phone-mark vacancy"></i>Required vacancy</span><span><i class="sw-phone-mark soft"></i>Preference</span><span><i class="sw-phone-mark accepted"></i>Accepted</span></div>
+      </details>
+      <div class="sw-roster-scroll" id="rosterScroll" tabindex="0" aria-label="Editable monthly schedule">
+        <header class="sw-phone-only sw-phone-day-header" id="phoneDayHeader" hidden>
+          <h2 id="phoneDayTitle" tabindex="-1"></h2>
+          <div class="sw-day-actions"><button type="button" class="btn btn-ghost" id="showPhoneMonth">Month</button><button type="button" class="btn btn-ghost" id="phonePreviousDay" aria-label="Previous day">‹</button><button type="button" class="btn btn-ghost" id="phoneNextDay" aria-label="Next day">›</button></div>
+        </header>
+        <table class="sw-roster-table" id="rosterTable"><caption class="sw-visually-hidden">Assign surgeons by date and duty. Lock a cell to preserve it during generation.</caption><thead></thead><tbody></tbody></table><div id="rosterEmpty" class="sw-empty">Loading the month…</div>
+      </div>
+      <footer class="sw-roster-footer"><span><i class="sw-key sw-key-weekend"></i> Weekend / public holiday</span><span><i class="sw-key sw-key-empty"></i> Required vacancy</span><span><i class="sw-key sw-key-fixed"></i> Fixed for generation</span><span><i class="sw-key sw-key-hard"></i> Mandatory-rule violation</span><span><i class="sw-key sw-key-accepted"></i> Accepted exception</span><span id="saveStatus">No changes saved yet</span><span id="desktopExportHost"><button type="button" id="exportExcelButton" class="btn btn-ghost btn-sm" disabled>Export Excel</button></span></footer>
+    </section>
+    <aside class="sw-inspector sw-panel" id="workspaceInspector" aria-label="Live schedule review">
+      <div id="desktopTabsHost"><div class="sw-tabs" id="workspaceTabs" role="tablist" aria-label="Review schedule"><button type="button" class="sw-phone-only" role="tab" id="tabRoster" aria-selected="false" aria-controls="panelRoster" tabindex="-1" data-tab="Roster">Roster</button><button type="button" role="tab" id="tabBalance" aria-selected="true" aria-controls="panelBalance" data-tab="Balance">Balance</button><button type="button" role="tab" id="tabConstraints" aria-selected="false" aria-controls="panelConstraints" tabindex="-1" data-tab="Constraints"><span class="sw-desktop-only">Constraints</span><span class="sw-phone-only">Rules</span></button><button type="button" role="tab" id="tabWarnings" aria-selected="false" aria-controls="panelWarnings" tabindex="-1" data-tab="Warnings">Warnings <span id="warningsTabCount" class="sw-tab-count">0</span></button></div></div>
+      <section id="panelBalance" role="tabpanel" aria-labelledby="tabBalance"><div class="sw-inspector-intro"><h2>Monthly balance</h2><p class="sw-note">One call per calendar day. Fairness compares credit-adjusted totals within each group.</p><p class="sw-note" id="balanceUpdateStatus" role="status" aria-live="polite">Updates immediately as you edit.</p></div><div id="optimizationStatus" class="sw-proof" hidden></div><div id="balanceGroups"><p class="sw-empty">Balance appears when the month is loaded.</p></div><details class="sw-details sw-credit-details"><summary>Manual call adjustments</summary><p class="sw-note">Negative means fewer expected calls; positive means more. These are shared surgeon settings.</p><div id="manualCredits"></div><button type="button" id="saveCreditsButton" class="btn btn-ghost btn-sm sw-full">Save adjustments</button></details></section>
+      <section id="panelConstraints" role="tabpanel" aria-labelledby="tabConstraints" hidden><div class="sw-inspector-intro"><h2>Current rules</h2><p class="sw-note">Automatic assignments follow these rules. Fixed assignments and manual edits can override them.</p></div><div id="constraintsList"></div><a class="btn btn-ghost sw-full" href="{{ url_for('scheduling_priorities') }}">Adjust priorities &amp; weights</a></section>
+      <section id="panelWarnings" role="tabpanel" aria-labelledby="tabWarnings" hidden>
+        <div class="sw-inspector-intro"><h2>Review exceptions</h2><p class="sw-note sw-desktop-only">Red borders mark mandatory-rule violations. Accept an exception to clear it from outstanding warnings; accepted exceptions remain reviewable below.</p><p id="phoneWarningSummary" class="sw-note sw-phone-only"></p></div>
+        <div class="sw-warning-controls">
+          <label class="sw-field" for="warningFilter">Show<select id="warningFilter" class="form-control"><option value="all">All outstanding warnings</option><option value="hard">Mandatory-rule exceptions</option><option value="soft">Soft preferences</option><option value="override">Fixed / manual overrides</option></select></label>
+          <div class="sw-exception-actions"><label class="sw-field" for="warningRule">Accept by rule<select id="warningRule" class="form-control"><option value="">Choose a rule…</option></select></label><button type="button" id="acceptRuleButton" class="btn btn-ghost btn-sm sw-full" disabled>Accept current exceptions</button><p class="sw-note">Applies to the current warnings shown by the filter. New or changed exceptions need review again.</p></div>
+        </div>
+        <div id="warningsList"><p class="sw-empty">No validation yet.</p></div><details id="acceptedExceptions" class="sw-details"><summary>Accepted exceptions (<span id="acceptedExceptionsCount">0</span>)</summary><p class="sw-note">Save a draft or publish to keep acceptance with this version. Acceptance records your review; coverage, balance and generator rules still apply.</p><button type="button" id="restoreExceptionsButton" class="btn btn-ghost btn-sm sw-full" disabled>Restore all warnings</button><div id="acceptedWarningsList"></div></details>
+      </section>
+    </aside>
+  </div>
+  <dialog id="publishDialog" class="sw-dialog" aria-labelledby="publishDialogTitle"><form method="dialog"><header><h2 id="publishDialogTitle">Publish this call list?</h2><button class="sw-icon-button" value="cancel" aria-label="Close publication review">×</button></header><p id="publishReviewText"></p><div id="publishReviewWarnings"></div><p class="sw-note">This updates the shared Supabase database and makes this version the public call list for the selected month.</p><footer><button class="btn btn-ghost" value="cancel">Keep reviewing</button><button class="btn btn-success" value="publish">Publish schedule</button></footer></form></dialog>
+</div>
+<script defer src="{{ url_for('static', filename='js/surgeon_picker.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/schedule_workspace.js') }}"></script>
+{% endblock %}

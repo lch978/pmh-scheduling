@@ -64,8 +64,15 @@ def coerce_json_column(value):
     return None
 
 
-def create_app():
-    
+def create_app(*, initialize_db=False):
+    if os.environ.get("K_SERVICE"):
+        required_settings = (
+            "DATABASE_URL", "SECRET_KEY", "BASIC_AUTH_USERNAME", "BASIC_AUTH_PASSWORD",
+        )
+        missing_settings = [name for name in required_settings if not os.environ.get(name)]
+        if missing_settings:
+            raise RuntimeError("Missing Cloud Run runtime settings: " + ", ".join(missing_settings))
+
     app = Flask(__name__)
     app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY","dev-key")
     # Cookie and request safety
@@ -93,8 +100,9 @@ def create_app():
             and password == expected_pass
         )
 
-    with app.app_context():
-        init_db()
+    if initialize_db:
+        with app.app_context():
+            init_db()
 
     solve_jobs = {}
 
@@ -159,6 +167,7 @@ def create_app():
             'parse_call_levels': parse_call_levels,
             'csrf_token': lambda: generate_csrf(),
             'is_admin_logged_in': lambda: bool(session.get('is_admin_logged_in')),
+            'local_test_mode': os.environ.get('PMH_LOCAL_TEST') == '1',
         }
 
     def is_admin_authenticated():
@@ -564,8 +573,6 @@ def create_app():
                 urology_max_val = 6
             urology_min_val = max(0, urology_min_val)
             urology_max_val = max(0, urology_max_val)
-            if urology_max_val < urology_min_val:
-                urology_max_val = urology_min_val
             try:
                 level34_max_3 = max(0, int(request.form.get("level34_max_3", 10)))
             except Exception:
@@ -583,8 +590,10 @@ def create_app():
             except Exception:
                 l2g4_max_3 = 10
             new_config = {
-                "1": int(request.form.get("group_1", 10)),
-                "2": int(request.form.get("group_2", 10)),
+                "1": max(0, int(request.form.get("group_1", 10))),
+                "2": max(0, int(request.form.get("group_2", 10))),
+                "3": max(0, int(request.form.get("group_3", 10))),
+                "4": max(0, int(request.form.get("group_4", 10))),
                 "l2g1_1a": int(request.form.get("group_l2g1_1a", 4)),
                 "l2g1_1a_total": max(0, int(request.form.get("group_l2g1_1a_total", 8))),
                 "l2g4_max_2b": l2g4_max_2b,
@@ -598,6 +607,8 @@ def create_app():
             flash("Maximum calls configuration updated successfully!")
             return redirect(url_for('config_max_calls'))
         config = get_max_calls_config()
+        for group in ('1', '2', '3', '4'):
+            config.setdefault(group, 10)
         config.setdefault("l2g1_1a", config.get("l2g1_1ab", 4))
         config.setdefault("l2g1_1a_total", 8)
         config.setdefault("l2g4_max_2b", 1)
@@ -627,172 +638,12 @@ def create_app():
     # Global Config for No Call Request Constraint Endpoint
     #############################################
 
-    @app.route('/global_config', methods=['GET', 'POST'])
-    @admin_required
-    def global_config_page():
-        teams = ['Team 1','Team 2','Team 3','Team 4','Urology']
-        if request.method == 'POST':
-            days = list(range(7))
-            new_prefs = {}
-            for team in teams:
-                new_prefs[team] = {
-                wd: int(request.form.get(f'pref_{team}_{wd}', 0))
-                for wd in days
-                }
-            update_team_day_prefs(new_prefs)
-            no_call_hard_val = request.form.get("no_call_hard", "1")
-            pre_unavail_mode = request.form.get("pre_unavail_mode", "soft") or "soft"
-            if pre_unavail_mode not in ("hard", "soft", "off"):
-                pre_unavail_mode = "soft"
-            # sliders
-            fairness_weight = request.form.get("fairness_weight", "1000")
-            gamma_no_call = request.form.get("gamma_no_call", "10")
-            gamma_unavail_prev = request.form.get("gamma_unavail_prev", "5")
-            gamma_spacing = request.form.get("gamma_spacing", "10")
-            spacing_threshold = request.form.get("spacing_threshold", "7")
-            gamma_team_pref = request.form.get("gamma_team_pref", "10")
-            gamma_weekend_balance = request.form.get("gamma_weekend_balance", "50")
-            gamma_consec_weekend = request.form.get("gamma_consec_weekend", "20")
-            gamma_urology_weekend = request.form.get("gamma_urology_weekend", "50")
-            gamma_weekend_team_diversity = request.form.get("gamma_weekend_team_diversity", "50")
-            gamma_balance = request.form.get("gamma_balance", "100")
-            max_weekend_calls = request.form.get("max_weekend_calls", "3")
-            min_calls_nlth = request.form.get("min_calls_nlth", "3")
-            max_calls_level1 = request.form.get("max_calls_level1", "10")
-            # unavailability credit controls
-            gamma_unavail_credit = request.form.get('gamma_unavail_credit', '50')
-            unavail_credit_days = request.form.get('unavail_credit_days', '7')
-            # deadline controls
-            unavail_deadline_day = request.form.get("unavail_deadline_day", "20")
-            unavail_deadline_time = request.form.get("unavail_deadline_time", "23:59")
-            fairness_fallback_policy = request.form.get("fairness_fallback_policy", "auto_relax")
-            if fairness_fallback_policy not in ("auto_relax", "no_fallback"):
-                fairness_fallback_policy = "auto_relax"
-            # checkboxes (unchecked boxes are omitted from form data → treat as '0')
-            def cb(name, default='0'):
-                return '1' if request.form.get(name) == '1' else '0'
-            flags = {
-                "enable_spacing_penalty": cb("enable_spacing_penalty", "1"),
-                "enable_availability_unavail_prev_penalty": cb("enable_availability_unavail_prev_penalty", "1"),
-                "enable_availability_nocall_penalty": cb("enable_availability_nocall_penalty", "1"),
-                "enable_unavail_credit": cb("enable_unavail_credit", "1"),
-                "enable_force_1B_weekend": cb("enable_force_1B_weekend", "1"),
-                "enable_level2_supervision": cb("enable_level2_supervision", "1"),
-                "enable_group4_2B3_ban": cb("enable_group4_2B3_ban", "1"),
-                "enable_max_calls_level1": cb("enable_max_calls_level1", "1"),
-                "enable_nlth_rules": cb("enable_nlth_rules", "1"),
-                "enable_weekend_balance": cb("enable_weekend_balance", "1"),
-                "enable_weekend_consecutive_penalty": cb("enable_weekend_consecutive_penalty", "1"),
-                "enable_weekend_team_diversity_enable": cb("enable_weekend_team_diversity_enable", "1"),
-                "enable_team_day_prefs": cb("enable_team_day_prefs", "1"),
-                "enable_horizon_fairness": cb("enable_horizon_fairness", "0"),
-                "fairness_cap_uses_credit": cb("fairness_cap_uses_credit", "0"),
-                "enable_fairness_hard_cap": cb("enable_fairness_hard_cap", "1"),
-                "enable_two_pass_fairness_priority": cb("enable_two_pass_fairness_priority", "1"),
-                "solver_debug": cb("solver_debug", "0"),
-                "enable_unavail_deadline": cb("enable_unavail_deadline", "0"),
-                "enable_l2g1_primary_calls": cb("enable_l2g1_primary_calls", "0"),
-                "enable_l2g1_primary_2a_same_day_penalty": cb("enable_l2g1_primary_2a_same_day_penalty", "1"),
-                "enable_urology_weekend_penalty": cb("enable_urology_weekend_penalty", "1"),
-            }
-            gamma_l2g1_primary_2a_same_day = request.form.get("gamma_l2g1_primary_2a_same_day", "30")
-            update_global_config({
-                "no_call_hard": no_call_hard_val,
-                "pre_unavail_mode": pre_unavail_mode,
-                "fairness_weight": fairness_weight,
-                "gamma_no_call": gamma_no_call,
-                "gamma_unavail_prev": gamma_unavail_prev,
-                "gamma_spacing": gamma_spacing,
-                "spacing_threshold": spacing_threshold,
-                "gamma_team_pref": gamma_team_pref,
-                "gamma_weekend_balance": gamma_weekend_balance,
-                "gamma_consec_weekend": gamma_consec_weekend,
-                "gamma_urology_weekend": gamma_urology_weekend,
-                "gamma_weekend_team_diversity": gamma_weekend_team_diversity,
-                "gamma_balance": gamma_balance,
-                "gamma_unavail_credit": gamma_unavail_credit,
-                "unavail_credit_days": unavail_credit_days,
-                "max_weekend_calls": max_weekend_calls,
-                "min_calls_nlth": min_calls_nlth,
-                "max_calls_level1": max_calls_level1,
-                "gamma_2b_usage": request.form.get("gamma_2b_usage", "0"),
-                "fairness_hard_cap_range": request.form.get("fairness_hard_cap_range", "1"),
-                "fairness_fallback_policy": fairness_fallback_policy,
-                "unavail_deadline_day": unavail_deadline_day,
-                "unavail_deadline_time": unavail_deadline_time,
-                "gamma_l2g1_primary_2a_same_day": gamma_l2g1_primary_2a_same_day,
-                **flags
-            })
-            get_db().commit()
-            flash("Global configuration saved.", "success")
-            return redirect(url_for('global_config_page'))
-        else:
-            config = get_global_config()
-            prefs  = get_team_day_prefs()
-            return render_template('global_config.html', config=config, prefs=prefs, teams=teams)
 
             
     #############################################
     # Constraint weights Endpoints
     #############################################
 
-    @app.route('/constraint_weights', methods=['GET', 'POST'])
-    @admin_required
-    def constraint_weights():
-        if request.method == 'POST':
-            # Retrieve new weight values from the form.
-            fairness_weight = request.form.get('fairness_weight', '1000')
-            gamma_no_call = request.form.get('gamma_no_call', '10')
-            gamma_unavail_prev = request.form.get('gamma_unavail_prev', '5')
-            gamma_1B = request.form.get('gamma_1B', '1')
-            gamma_spacing = request.form.get('gamma_spacing', '10')
-            spacing_threshold = request.form.get("spacing_threshold", "7")
-            gamma_team_pref = request.form.get("gamma_team_pref", "10")
-            gamma_weekend_team_diversity = request.form.get("gamma_weekend_team_diversity", "50")
-            gamma_unavail_credit = request.form.get('gamma_unavail_credit', '50')
-            unavail_credit_days = request.form.get('unavail_credit_days', '7')
-            # Feature flags via checkboxes (unchecked -> missing -> treat as '0')
-            def cb(name):
-                return '1' if request.form.get(name) == '1' else '0'
-            flags = {
-                "enable_force_1B_weekend": cb("enable_force_1B_weekend"),
-                "enable_level2_supervision": cb("enable_level2_supervision"),
-                "enable_group4_2B3_ban": cb("enable_group4_2B3_ban"),
-                "enable_max_calls_level1": cb("enable_max_calls_level1"),
-                "enable_nlth_rules": cb("enable_nlth_rules"),
-                "enable_weekend_consecutive_penalty": cb("enable_weekend_consecutive_penalty"),
-                "enable_weekend_balance": cb("enable_weekend_balance"),
-                "enable_weekend_team_diversity_enable": cb("enable_weekend_team_diversity_enable"),
-                "enable_team_day_prefs": cb("enable_team_day_prefs"),
-                "enable_availability_unavail_prev_penalty": cb("enable_availability_unavail_prev_penalty"),
-                "enable_availability_nocall_penalty": cb("enable_availability_nocall_penalty"),
-                "enable_spacing_penalty": cb("enable_spacing_penalty"),
-                "enable_fairness_diff_all": cb("enable_fairness_diff_all"),
-                "enable_deviation_sum": cb("enable_deviation_sum"),
-            }
-            pre_unavail_mode = request.form.get("pre_unavail_mode", "soft") or "soft"
-            if pre_unavail_mode not in ("hard", "soft", "off"):
-                pre_unavail_mode = "soft"
-            # Update global configuration.
-            update_global_config({
-                "fairness_weight": fairness_weight,
-                "gamma_no_call": gamma_no_call,
-                "gamma_unavail_prev": gamma_unavail_prev,
-                "gamma_1B": gamma_1B,
-                "gamma_spacing": gamma_spacing,
-                "spacing_threshold": spacing_threshold,
-                "gamma_team_pref": gamma_team_pref,
-                "gamma_weekend_team_diversity": gamma_weekend_team_diversity,
-                "gamma_unavail_credit": gamma_unavail_credit,
-                "unavail_credit_days": unavail_credit_days,
-                "pre_unavail_mode": pre_unavail_mode,
-                **flags
-            })
-            flash("Constraint weights updated successfully!")
-            return redirect(url_for('constraint_weights'))
-        else:
-            config = get_global_config()
-            return render_template('constraint_weights.html', config=config)
 
 
     #############################################
@@ -800,264 +651,7 @@ def create_app():
     #############################################
 
     # (About page removed as part of revert)
-    def run_solver_job(job_id, days, surgeons, prev_schedule, public_holidays, preassignments, time_limit_seconds: int = 30, allow_empty: bool = False, horizon_prior=None):
-        # we only import the solver function here—never re‑import `app` or `solve_jobs`
-        from scheduler import solve_schedule_or_tools
 
-        # mark the job as running
-        solve_jobs[job_id] = {
-            'status': 'running',
-            'best':   None,
-            'cancel': False,
-            'solution': None,
-            'solver_mode': None,
-            'fallback_used': False,
-            'attempt_mode': None,
-            'public_holidays': sorted(list(public_holidays or [])),
-        }
-
-        # we need the app_context so that any DB or flask helpers will work
-        with app.app_context():
-            requested_allow_empty = bool(allow_empty)
-            attempts = [True] if requested_allow_empty else [False, True]
-            final_sched = None
-            final_cost = None
-            final_solver_mode = None
-            final_clean_sched = None
-            final_success = False
-            fallback_used = False
-            attempt_mode = 'allow_empty_direct' if requested_allow_empty else 'normal'
-
-            for idx, attempt_allow_empty in enumerate(attempts):
-                sched, cost = solve_schedule_or_tools(
-                    days, surgeons, prev_schedule, public_holidays, preassignments,
-                    time_limit_seconds=time_limit_seconds,
-                    allow_empty=attempt_allow_empty,
-                    horizon_prior_counts=horizon_prior
-                )
-                solver_mode = extract_solver_mode(sched)
-                clean_sched = normalize_schedule_for_template(sched) if isinstance(sched, dict) else sched
-                success = clean_sched is not None and not (isinstance(clean_sched, dict) and 'errors' in clean_sched)
-
-                final_sched = sched
-                final_cost = cost
-                final_solver_mode = solver_mode
-                final_clean_sched = clean_sched
-
-                if success:
-                    final_success = True
-                    fallback_used = (not requested_allow_empty and attempt_allow_empty and idx > 0)
-                    if fallback_used:
-                        attempt_mode = 'allow_empty_fallback'
-                    else:
-                        attempt_mode = 'allow_empty_direct' if attempt_allow_empty else 'normal'
-                    break
-
-            if final_success:
-                solve_jobs[job_id].update({
-                    'status':   'done',
-                    'solution': final_clean_sched,
-                    'best':     final_cost,
-                    'solver_mode': final_solver_mode,
-                    'fallback_used': fallback_used,
-                    'attempt_mode': attempt_mode,
-                })
-            else:
-                if not requested_allow_empty and len(attempts) > 1:
-                    attempt_mode = 'allow_empty_fallback_failed'
-                elif requested_allow_empty:
-                    attempt_mode = 'allow_empty_direct_failed'
-                else:
-                    attempt_mode = 'normal_failed'
-                solve_jobs[job_id].update({
-                    'status': 'failed',
-                    'solution': final_sched,
-                    'solver_mode': final_solver_mode,
-                    'fallback_used': False,
-                    'attempt_mode': attempt_mode,
-                })
-
-    @app.route('/new_schedule', methods=['GET'])
-    @admin_required
-    def new_schedule():
-        import datetime, calendar, json
-        from scheduler import solve_schedule_or_tools
-
-        # ── 1) Ensure year/month are always in the URL ──
-        if not request.args.get('year') or not request.args.get('month'):
-            today = datetime.date.today()
-            next_year = today.year + 1 if today.month == 12 else today.year
-            next_month = 1 if today.month == 12 else today.month + 1
-            return redirect(url_for(
-                'new_schedule',
-                year=next_year,
-                month=next_month
-            ))
-
-        # ── 2) Parse year & month ──
-        year_sel, month_sel = get_year_month()
-
-        # ── 3) Build list of days for that month ──
-        days_sel = [
-            datetime.date(year_sel, month_sel, d).isoformat()
-            for d in range(1, calendar.monthrange(year_sel, month_sel)[1] + 1)
-        ]
-
-        # ── 4) HK holidays ──
-        hk_h = holidays.HK(years=[year_sel])
-        public_holidays = {
-            d.isoformat() for d in hk_h 
-            if d.year == year_sel and d.month == month_sel
-        }
-
-        # ── 5) Compute previous month references (for labels/UI) ──
-        if month_sel == 1:
-            prev_year, prev_month = year_sel - 1, 12
-        else:
-            prev_year, prev_month = year_sel, month_sel - 1
-        db = get_db()
-        # compute the last two dates of previous month for display/overlay
-        prev_month_num_days = calendar.monthrange(prev_year, prev_month)[1]
-        prev_day_minus_2 = datetime.date(prev_year, prev_month, prev_month_num_days - 1).isoformat()
-        prev_day_minus_1 = datetime.date(prev_year, prev_month, prev_month_num_days).isoformat()
-
-        # ── Load preassignments for the current month ──
-        stmt_pre = text(
-            "SELECT preassignment_data FROM preassignments WHERE year = :year AND month = :month"
-        )
-        result_pre = db.execute(stmt_pre, {"year": year_sel, "month": month_sel})
-        row_pre = result_pre.mappings().fetchone()
-        # Avoid leaking DB details in logs in production
-        if app.debug:
-            print("Fetched preassignment row:", row_pre)
-
-        if row_pre and row_pre['preassignment_data'] is not None and row_pre['preassignment_data'] != "":
-            raw_pre = row_pre['preassignment_data']
-            if app.debug:
-                print("Raw preassignment data (raw_pre):", raw_pre)
-            try:
-                preassignments = raw_pre if isinstance(raw_pre, dict) else json.loads(raw_pre)
-            except Exception as e:
-                if app.debug:
-                    print("Error decoding preassignments:", e)
-                preassignments = {}
-        else:
-            preassignments = {}
-
-        if app.debug:
-            print("Loaded preassignments:", preassignments)
-
-        # ── 6) Do we already have one in the DB? ──
-        row = db.execute(
-            text("SELECT * FROM saved_schedule WHERE year = :y AND month = :m"),
-            {"y": year_sel, "m": month_sel}
-        ).fetchone()
-
-        # Build candidates per level for UI selects
-        surgeons = get_all_surgeons()
-        # NLTH surgeon is chosen per month; override the per-surgeon flag accordingly.
-        apply_monthly_nlth(surgeons, year_sel, month_sel)
-        _gc_ns = get_global_config()
-        _l2g1_primary = str(_gc_ns.get("enable_l2g1_primary_calls", "0")) == "1"
-
-        def candidates_for(level: str):
-            base = [s for s in surgeons if level in parse_call_levels(s.get("call_levels", ""))]
-            if _l2g1_primary and level == "1A":
-                in_base = {s.get("id") for s in base}
-                for s in surgeons:
-                    if get_level2_group(s) == 1 and s.get("id") is not None and s["id"] not in in_base:
-                        base.append(s)
-                        in_base.add(s["id"])
-            return base
-
-        candidates = {lvl: sorted(candidates_for(lvl), key=lambda s: s["name"]) for lvl in ["1A","1B","Urology","2A","2B","3","4"]}
-        cohort_summary = build_half_year_cohort_summary(year_sel, month_sel, surgeons=surgeons)
-        from helper import get_horizon_prior_levels_and_credit
-        _horizon_prior = get_horizon_prior_levels_and_credit(year_sel, month_sel, surgeons=surgeons)
-        _raw_prior_levels = (_horizon_prior or {}).get("prior_levels", {}) or {}
-        horizon_prior_levels = {
-            lvl: {int(k): int(v) for k, v in (counts or {}).items()}
-            for lvl, counts in _raw_prior_levels.items()
-            if lvl in ("1A", "2A", "2B")
-        }
-        solver_mode_used = None
-
-        generate_flag = request.args.get('generate')
-        if generate_flag:
-            # ▶︎ Preview only; do *not* save
-            # Build prev_schedule ONLY from saved prior-last-two for pruning
-            saved_prior = get_prior_last_two(year_sel, month_sel)
-            id_to_name = {s['id']: s['name'] for s in surgeons}
-            prev_from_prior = {}
-            if saved_prior.get('m2'):
-                prev_from_prior[prev_day_minus_2] = {lev: id_to_name.get(int(sid)) for lev, sid in saved_prior['m2'].items() if id_to_name.get(int(sid))}
-            if saved_prior.get('m1'):
-                prev_from_prior[prev_day_minus_1] = {lev: id_to_name.get(int(sid)) for lev, sid in saved_prior['m1'].items() if id_to_name.get(int(sid))}
-
-            sched, cost = solve_schedule_or_tools(
-                days_sel,
-                surgeons,
-                prev_schedule=prev_from_prior or None,
-                public_holidays=public_holidays,
-                preassignments=preassignments
-            )
-            if sched is None:
-                flash("No feasible schedule found.", "error")
-                return render_template('no_schedule.html')
-            solver_mode_used = extract_solver_mode(sched)
-            sched = normalize_schedule_for_template(sched)
-        else:
-            # ▶︎ No preview request → show the saved one (if any)
-            cost = None
-
-            # Fetch as a mapping so row['schedule_data'] works
-            stmt = text(
-                "SELECT schedule_data FROM saved_schedule "
-                "WHERE year = :year AND month = :month"
-            )
-            result = db.execute(stmt, {"year": year_sel, "month": month_sel})
-            row = result.mappings().fetchone()
-
-            if row:
-                sched = coerce_json_column(row['schedule_data'])
-            else:
-                sched = None
-            sched = normalize_schedule_for_template(sched)
-
-        # ── 7) Compute weekends set ──
-        weekend_set = {
-            d for d in days_sel
-            if datetime.date.fromisoformat(d).weekday() >= 5
-        }
-
-        # ── 8) Render in both cases ──
-        # load any saved prior-last-two for this (year, month)
-        saved_prior = get_prior_last_two(year_sel, month_sel)
-        cohort_horizon_display = build_cohort_horizon_display(
-            year_sel,
-            month_sel,
-            schedule=sched if isinstance(sched, dict) else None,
-            surgeons=surgeons,
-        )
-        return render_template(
-            'new_schedule.html',
-            schedule=sched,
-            cost=cost,
-            weekend_set=weekend_set,
-            public_holidays=public_holidays,
-            year=year_sel,
-            month=month_sel,
-            candidates=candidates,
-            prev_day_minus_2=prev_day_minus_2,
-            prev_day_minus_1=prev_day_minus_1,
-            saved_prior=saved_prior,
-            cohort_summary=cohort_summary,
-            cohort_horizon_display=cohort_horizon_display,
-            surgeons_meta=surgeons,
-            solver_mode_used=solver_mode_used,
-            enable_l2g1_primary_calls=_l2g1_primary,
-            horizon_prior_levels=horizon_prior_levels,
-        )
 
     @app.route('/cohort_horizon', methods=['POST'])
     @admin_required
@@ -1084,70 +678,6 @@ def create_app():
         )
         return jsonify(payload)
 
-    @app.route('/save_schedule', methods=['POST'])
-    @admin_required
-    def save_schedule():
-        # 1) Figure out which month/year we’re saving
-        year_str = request.form.get('year') or request.args.get('year')
-        month_str = request.form.get('month') or request.args.get('month')
-        try:
-            year = int(year_str)
-            month = int(month_str)
-        except (TypeError, ValueError):
-            flash("Invalid year/month for saving schedule.", "error")
-            # Redirect back to the new_schedule view, preserving whatever we have
-            return redirect(url_for('new_schedule',
-                                    year=year_str or None,
-                                    month=month_str or None))
-
-        # 2) Grab the JSON payload
-        data = request.form.get('schedule_json')
-        if not data:
-            flash("No schedule data provided to save.", "error")
-            return redirect(url_for('new_schedule', year=year, month=month))
-
-        db = get_db()
-        # Perform existence check and write within a single transaction so changes commit
-        with db.begin():
-            exists = db.execute(
-                text("SELECT 1 FROM saved_schedule WHERE year = :y AND month = :m"),
-                {"y": year, "m": month}
-            ).fetchone()
-
-            if exists:
-                db.execute(
-                    text(
-                        "UPDATE saved_schedule "
-                        f"SET schedule_data = {json_cast('sched')}, date_saved = {sql_now()} "
-                        "WHERE year = :y AND month = :m"
-                    ),
-                    {"sched": data, "y": year, "m": month}
-                )
-            else:
-                db.execute(
-                    text(
-                        "INSERT INTO saved_schedule "
-                        "(year, month, schedule_data, date_saved) "
-                        f"VALUES (:y, :m, {json_cast('sched')}, {sql_now()})"
-                    ),
-                    {"y": year, "m": month, "sched": data}
-                )
-        # Also save as a new version in versioned table
-        db.commit()
-        with db.begin():
-            ver_row = db.execute(text("SELECT COALESCE(MAX(version),0) AS maxv FROM saved_schedule_versions WHERE year=:y AND month=:m"), {"y": year, "m": month}).mappings().fetchone()
-            next_ver = (ver_row['maxv'] or 0) + 1
-            db.execute(
-                text(
-                    f"INSERT INTO saved_schedule_versions (year, month, version, version_name, schedule_data, published) "
-                    f"VALUES (:y, :m, :v, :vn, {json_cast('d')}, {sql_false()})"
-                ),
-                {"y": year, "m": month, "v": next_ver, "vn": f"v{next_ver}", "d": data}
-            )
-        flash("Schedule saved.", "success")
-        if request.form.get("after_save") == "edit_publish":
-            return redirect(url_for('edit_publish', year=year, month=month))
-        return redirect(url_for('new_schedule', year=year, month=month))
 
     @app.route('/saved_schedule', methods=['GET'])
     def saved_schedule():
@@ -1176,25 +706,6 @@ def create_app():
         return render_template('saved_schedule.html', schedule=sched, weekend_set=weekend_set, public_holidays=public_holidays,
                             year=year_sel, month=month_sel)
 
-    @app.route('/save_prior_last_two', methods=['POST'])
-    @admin_required
-    def save_prior_last_two():
-        data = request.get_json()
-        try:
-            year = int(data.get('year'))
-            month = int(data.get('month'))
-        except Exception:
-            return jsonify({'error': 'Invalid year/month'}), 400
-        m2 = data.get('m2') or {}
-        m1 = data.get('m1') or {}
-        # sanitize: keys are levels, values are ints
-        try:
-            m2 = {k: int(v) for k, v in m2.items()}
-            m1 = {k: int(v) for k, v in m1.items()}
-        except Exception:
-            return jsonify({'error': 'Invalid payload'}), 400
-        save_prior_last_two_db(year, month, m2, m1)
-        return jsonify({'ok': True})
 
     @app.route('/save_surgeon_call_credits', methods=['POST'])
     @admin_required
@@ -1238,6 +749,7 @@ def create_app():
                 "more_calls_credit": more_credit,
             }
 
+        get_db().commit()
         update_surgeon_manual_call_credits(payload)
         return jsonify({"ok": True, "updated": len(payload)})
 
@@ -1269,16 +781,20 @@ def create_app():
         # 3) Compute per-surgeon stats
         level_ranks = {"1A":1,"1B":1,"Urology":2,"2A":3,"2B":4,"3":5,"4":6}
         stats = {}
-        weekend = set(d for d in schedule if datetime.date.fromisoformat(d).weekday() >= 5)
+        from scheduling_rules import is_weekend_or_holiday
+        weekend = set(d for d in schedule if is_weekend_or_holiday(d))
         for date, assigns in schedule.items():
             is_wk = date in weekend
+            counted_today = set()
             for lvl, name in assigns.items():
                 if not name:
                     continue
                 rec = stats.setdefault(name, {"total_calls":0,"weekend_calls":0,"min_level_rank":None})
-                rec["total_calls"] += 1
-                if is_wk:
-                    rec["weekend_calls"] += 1
+                if name not in counted_today:
+                    rec["total_calls"] += 1
+                    if is_wk:
+                        rec["weekend_calls"] += 1
+                    counted_today.add(name)
                 rank = level_ranks.get(lvl,99)
                 if rec["min_level_rank"] is None or rank < rec["min_level_rank"]:
                     rec["min_level_rank"] = rank
@@ -1289,7 +805,7 @@ def create_app():
                  "Weekend Calls": v["weekend_calls"],
                  "Min Level Rank": v["min_level_rank"]}
                 for name,v in stats.items()
-            ])
+            ], columns=["Surgeon", "Total Calls", "Weekend Calls", "Min Level Rank"])
             .sort_values(["Min Level Rank","Surgeon"])
             .reset_index(drop=True)
         )
@@ -1572,211 +1088,6 @@ def create_app():
                 "<p>The help content is temporarily unavailable. "
                 "Please refresh in a moment or contact the administrator.</p>"
             ), 503
-
-    @app.route('/cohort_availability', methods=['GET'])
-    def cohort_availability():
-        year_sel, month_sel = get_year_month()
-        try:
-            initial_date = datetime.date(year_sel, month_sel, 1)
-        except Exception:
-            today = datetime.date.today()
-            initial_date = datetime.date(today.year, today.month, 1)
-        cohorts = get_g1_g4_cohorts()
-        return render_template(
-            'cohort_availability.html',
-            cohorts=cohorts,
-            initial_date=initial_date.isoformat(),
-            year=initial_date.year,
-            month=initial_date.month,
-        )
-
-    @app.route('/cohort_availability_data', methods=['GET'])
-    def cohort_availability_data():
-        start_raw = request.args.get('start')
-        end_raw = request.args.get('end')
-        if not start_raw or not end_raw:
-            return jsonify({"error": "Missing start or end date"}), 400
-        try:
-            start_date = datetime.date.fromisoformat(str(start_raw)[:10])
-            end_date = datetime.date.fromisoformat(str(end_raw)[:10])
-        except Exception:
-            return jsonify({"error": "Invalid date range"}), 400
-        if end_date <= start_date:
-            return jsonify({"error": "Invalid range: end must be after start"}), 400
-        if (end_date - start_date).days > 400:
-            return jsonify({"error": "Date range too large"}), 400
-
-        payload = build_cohort_availability_calendar(start_date=start_date, end_date=end_date)
-        payload["start"] = start_date.isoformat()
-        payload["end"] = end_date.isoformat()
-        return jsonify(payload)
-
-    #############################################
-    # Availability / Unavailability Endpoint
-    #############################################
-
-    @app.route('/availability', methods=['GET', 'POST'])
-    def availability():
-        db = get_db()
-        now = datetime.datetime.now()
-        deadline_dt, deadline_passed = is_unavail_deadline_passed(now=now)
-        next_month_year = now.year + (1 if now.month == 12 else 0)
-        next_month_month = 1 if now.month == 12 else now.month + 1
-        next_month_label = datetime.date(next_month_year, next_month_month, 1).strftime("%B %Y")
-
-        def is_admin_request():
-            return is_admin_authenticated()
-
-        is_admin = is_admin_request()
-        block_requests = bool(deadline_dt and deadline_passed and not is_admin)
-        next_month_start = datetime.date(next_month_year, next_month_month, 1)
-        next_month_end = (next_month_start + datetime.timedelta(days=32)).replace(day=1)
-        if request.method == 'POST':
-            # Process submission of selected dates.
-            surgeon_id = request.form.get('surgeon_id')
-            request_type = request.form.get('request_type')  # "unavailable" or "no_call"
-            selected_dates_json = request.form.get('selected_dates')
-
-            # Validate that all required data is provided.
-            if not surgeon_id or not request_type or not selected_dates_json:
-                flash("Please fill in all fields.")
-                return redirect(url_for('availability', surgeon_id=surgeon_id))
-            
-            try:
-                # Parse the JSON array of dates.
-                raw_dates = json.loads(selected_dates_json)
-                dates_list = raw_dates if isinstance(raw_dates, list) else []
-                if not dates_list:
-                    flash("No dates selected.")
-                    return redirect(url_for('availability', surgeon_id=surgeon_id))
-                def _coerce_date(val):
-                    if isinstance(val, datetime.date):
-                        return val
-                    return datetime.date.fromisoformat(val)
-                if block_requests:
-                    for d in dates_list:
-                        try:
-                            d_obj = _coerce_date(d)
-                        except Exception:
-                            raise
-                        if next_month_start <= d_obj < next_month_end:
-                            flash(f"Requests for {next_month_label} are closed after the deadline. Later months remain open.", "warning")
-                            return redirect(url_for('availability', surgeon_id=surgeon_id))
-                
-                # Insert each date as a separate row using a fresh transaction to avoid conflicts.
-                with ENGINE.begin() as write_conn:
-                    for d in dates_list:
-                        write_conn.execute(
-                            text(
-                                "INSERT INTO surgeon_availability "
-                                "(surgeon_id, request_type, date) "
-                                "VALUES (:sid, :rtype, :dt)"
-                            ),
-                            {"sid": surgeon_id, "rtype": request_type, "dt": d}
-                        )
-                flash("Request submitted successfully!")
-            except Exception as e:
-                flash(f"Error processing the dates: {str(e)}")
-            return redirect(url_for('availability', surgeon_id=surgeon_id))
-        else:
-            # GET: Display the page with existing requests grouped by date range.
-            surgeon_id = request.args.get('surgeon_id')
-            try:
-                surgeon_id = int(surgeon_id) if surgeon_id else None
-            except ValueError:
-                surgeon_id = None
-
-            events = {}
-            surgeon_name = ""
-            if surgeon_id:
-                rows = (
-                    db.execute(
-                        text(
-                            "SELECT sa.date, sa.request_type, s.name, s.call_levels "
-                            "FROM surgeon_availability sa "
-                            "JOIN surgeons s ON sa.surgeon_id = s.id "
-                            "WHERE s.id = :sid "
-                            "ORDER BY sa.date"
-                        ),
-                        {"sid": surgeon_id}
-                    )
-                    .mappings()
-                    .all()
-                )
-                if rows:
-                    surgeon_name = rows[0]["name"]
-                grouped_by_type = {}
-                for row in rows:
-                    rtype = row["request_type"]
-                    if rtype not in grouped_by_type:
-                        grouped_by_type[rtype] = []
-                    grouped_by_type[rtype].append(row["date"])
-                for rtype, date_list in grouped_by_type.items():
-                    events[rtype] = group_dates(date_list)
-        surgeons = get_all_surgeons()
-        return render_template('availability.html', events=events, surgeons=surgeons,
-                               selected_surgeon_id=surgeon_id, surgeon_name=surgeon_name,
-                               deadline_blocked=block_requests,
-                               deadline_dt=deadline_dt,
-                               deadline_passed=bool(deadline_dt and deadline_passed),
-                               deadline_next_month_label=next_month_label,
-                               is_admin=is_admin)
-
-    #############################################
-    # Delete Availability Request Endpoint
-    #############################################
-
-    @app.route('/delete_availability', methods=['POST'])
-    def delete_availability():
-        surgeon_id = request.form.get('surgeon_id')
-        delete_requests_json = request.form.get('delete_requests')
-        
-        if not surgeon_id or not delete_requests_json:
-            flash("Missing surgeon id or delete requests data.", category="error")
-            return redirect(url_for('availability', surgeon_id=surgeon_id))
-        
-        try:
-            delete_requests = json.loads(delete_requests_json)
-        except Exception:
-            flash("Invalid delete requests data.", category="error")
-            return redirect(url_for('availability', surgeon_id=surgeon_id))
-        
-        db = get_db()  # Get the DB connection from your helper
-
-        with ENGINE.begin() as write_conn:
-            success = True
-            for req in delete_requests:
-                req_type = req.get('reqType')
-                start_date = req.get('start')
-                end_date = req.get('end')
-                if not (req_type and start_date and end_date):
-                    continue
-                # Delete all rows within the given date range.
-                query = text("""
-                    DELETE FROM surgeon_availability 
-                    WHERE surgeon_id = :surgeon_id 
-                    AND request_type = :req_type 
-                    AND date BETWEEN :start_date AND :end_date
-                """)
-                result = write_conn.execute(query, {
-                    "surgeon_id": surgeon_id,
-                    "req_type": req_type,
-                    "start_date": start_date,
-                    "end_date": end_date
-                })
-                if result.rowcount == 0:
-                    success = False
-            
-            if success:
-                flash("Selected availability requests deleted successfully.", category="success")
-            else:
-                flash("Some availability requests could not be deleted.", category="warning")
-            
-        return redirect(url_for('availability', surgeon_id=surgeon_id))
-    
-    #############################################
-    # Export availability Endpoint
-    #############################################
 
     @app.route('/export_requests', methods=['POST'])
     @admin_required
@@ -2263,15 +1574,20 @@ def create_app():
             flash("Invalid date range provided.")
             return redirect(url_for('stats'))
         
-        # We assume that each saved_schedule record has integer columns "year" and "month".
-        # Query the saved_schedule table for records in the selected range.
+        # Count the public versions used by the current scheduling workflow.
         db = get_db()
         # One simple way: only include records where (year, month) is within the selected range.
         # Here we compare first by year, then by month.
-        stmt = text("""
+        stmt = text(f"""
             SELECT year, month, schedule_data
-            FROM saved_schedule
-            WHERE (year > :sy OR (year = :sy AND month >= :sm))
+            FROM saved_schedule_versions AS saved
+            WHERE published = {sql_true()}
+            AND version = (
+                SELECT MAX(other.version) FROM saved_schedule_versions AS other
+                WHERE other.year=saved.year AND other.month=saved.month
+                AND other.published = {sql_true()}
+            )
+            AND (year > :sy OR (year = :sy AND month >= :sm))
             AND (year < :ey OR (year = :ey AND month <= :em))
             ORDER BY year, month
         """)
@@ -2310,7 +1626,9 @@ def create_app():
                     d = datetime.date.fromisoformat(day_str)
                 except Exception:
                     continue
-                is_weekend = (d.weekday() >= 5)
+                from scheduling_rules import is_weekend_or_holiday
+                is_weekend = is_weekend_or_holiday(d)
+                counted_today = set()
                 for lvl, surgeon in assigns.items():
                     if not surgeon:
                         continue
@@ -2319,9 +1637,11 @@ def create_app():
                         "weekend_calls": 0,
                         "min_level_rank": None
                     })
-                    rec["total_calls"] += 1
-                    if is_weekend:
-                        rec["weekend_calls"] += 1
+                    if surgeon not in counted_today:
+                        rec["total_calls"] += 1
+                        if is_weekend:
+                            rec["weekend_calls"] += 1
+                        counted_today.add(surgeon)
                     rank = level_ranks.get(lvl, 99)
                     if rec["min_level_rank"] is None or rank < rec["min_level_rank"]:
                         rec["min_level_rank"] = rank
@@ -2353,91 +1673,7 @@ def create_app():
     # Edit and Publish (Versioned schedules)
     #############################################
 
-    @app.route('/edit_publish', methods=['GET'])
-    @admin_required
-    def edit_publish():
-        try:
-            # Default to next month when no params supplied
-            if not request.args.get('year') or not request.args.get('month'):
-                today = datetime.date.today()
-                year_sel = today.year + 1 if today.month == 12 else today.year
-                month_sel = 1 if today.month == 12 else today.month + 1
-            else:
-                year_sel, month_sel = get_year_month()
-            db = get_db()
-            versions = db.execute(text("SELECT version, version_name, published FROM saved_schedule_versions WHERE year=:y AND month=:m ORDER BY version"), {"y": year_sel, "m": month_sel}).mappings().all()
-            if not versions:
-                # Seed v1 from existing saved_schedule if present; otherwise create empty skeleton
-                row = db.execute(text("SELECT schedule_data FROM saved_schedule WHERE year=:y AND month=:m"), {"y": year_sel, "m": month_sel}).mappings().fetchone()
-                data = coerce_json_column(row['schedule_data']) if row else None
-                if data is None:
-                    # build empty schedule for the month
-                    import calendar as _cal
-                    num_days = _cal.monthrange(year_sel, month_sel)[1]
-                    levels = ["1A","1B","Urology","2A","2B","3","4"]
-                    data = { datetime.date(year_sel, month_sel, d).isoformat(): {lvl: None for lvl in levels} for d in range(1, num_days+1) }
-                
-                # Commit any implicit transaction from previous reads before starting the write block
-                db.commit()
-                # Use a new connection for the transaction to avoid state issues
-                with db.begin():
-                    # Attempt to handle potential dialect issues with JSONB
-                    db.execute(
-                        text(
-                            f"INSERT INTO saved_schedule_versions (year, month, version, version_name, schedule_data, published) "
-                            f"VALUES (:y, :m, 1, :vn, {json_cast('d')}, {sql_false()})"
-                        ),
-                        {"y": year_sel, "m": month_sel, "vn": "v1", "d": json.dumps(data)}
-                    )
-                versions = db.execute(text("SELECT version, version_name, published FROM saved_schedule_versions WHERE year=:y AND month=:m ORDER BY version"), {"y": year_sel, "m": month_sel}).mappings().all()
-            # latest published
-            pub_ver = next((v['version'] for v in versions if v['published']), None)
-            return render_template('edit_publish.html', year=year_sel, month=month_sel, versions=versions, published_version=pub_ver)
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            return f"Error in edit_publish: {e}", 500
 
-    @app.route('/list_schedule_versions')
-    @admin_required
-    def list_schedule_versions():
-        try:
-            year = int(request.args.get('year'))
-            month = int(request.args.get('month'))
-        except Exception:
-            return jsonify({"error": "Invalid parameters"}), 400
-        db = get_db()
-        rows = db.execute(text("SELECT version, version_name, published FROM saved_schedule_versions WHERE year=:y AND month=:m ORDER BY version"), {"y": year, "m": month}).mappings().all()
-        if not rows:
-            # Seed v1 like the page handler does
-            row = db.execute(text("SELECT schedule_data FROM saved_schedule WHERE year=:y AND month=:m"), {"y": year, "m": month}).mappings().fetchone()
-            data = coerce_json_column(row['schedule_data']) if row else None
-            if data is None:
-                import calendar as _cal
-                num_days = _cal.monthrange(year, month)[1]
-                levels = ["1A","1B","Urology","2A","2B","3","4"]
-                data = { datetime.date(year, month, d).isoformat(): {lvl: None for lvl in levels} for d in range(1, num_days+1) }
-            
-            db.commit()
-            with db.begin():
-                db.execute(
-                    text(
-                        f"INSERT INTO saved_schedule_versions (year, month, version, version_name, schedule_data, published) "
-                        f"VALUES (:y, :m, 1, :vn, {json_cast('d')}, {sql_false()})"
-                    ),
-                    {"y": year, "m": month, "vn": "v1", "d": json.dumps(data)}
-                )
-            rows = db.execute(text("SELECT version, version_name, published FROM saved_schedule_versions WHERE year=:y AND month=:m ORDER BY version"), {"y": year, "m": month}).mappings().all()
-        return jsonify({
-            "versions": [
-                {
-                    "version": r['version'],
-                    "name": (r.get('version_name') or f"v{r['version']}"),
-                    "published": bool(r['published'])
-                }
-                for r in rows
-            ]
-        })
 
     @app.route('/rename_schedule_version', methods=['POST'])
     @admin_required
@@ -2466,27 +1702,6 @@ def create_app():
             return jsonify({"error": "Version not found"}), 404
         return jsonify({"ok": True, "version": version, "version_name": version_name})
 
-    @app.route('/publish_schedule_version', methods=['POST'])
-    @admin_required
-    def publish_schedule_version():
-        data = request.get_json() or {}
-        try:
-            year = int(data.get('year'))
-            month = int(data.get('month'))
-            version = int(data.get('version'))
-            published = bool(data.get('published', True))
-        except Exception:
-            return jsonify({"error": "Invalid payload"}), 400
-        db = get_db()
-        with db.begin():
-            if published:
-                db.execute(text(f"UPDATE saved_schedule_versions SET published = {sql_false()} WHERE year=:y AND month=:m"), {"y": year, "m": month})
-                res = db.execute(text(f"UPDATE saved_schedule_versions SET published = {sql_true()} WHERE year=:y AND month=:m AND version=:v"), {"y": year, "m": month, "v": version})
-            else:
-                res = db.execute(text(f"UPDATE saved_schedule_versions SET published = {sql_false()} WHERE year=:y AND month=:m AND version=:v"), {"y": year, "m": month, "v": version})
-        if res.rowcount == 0:
-            return jsonify({"error": "Version not found"}), 404
-        return jsonify({"ok": True})
 
     @app.route('/delete_schedule_version', methods=['POST'])
     @admin_required
@@ -2501,27 +1716,13 @@ def create_app():
         db = get_db()
         with db.begin():
             res = db.execute(text("DELETE FROM saved_schedule_versions WHERE year=:y AND month=:m AND version=:v"), {"y": year, "m": month, "v": version})
+            if res.rowcount:
+                db.execute(text("DELETE FROM global_config WHERE key=:key"),
+                           {"key": f"schedule_exceptions_v1_{year}_{month}_{version}"})
         if res.rowcount == 0:
             return jsonify({"error": "Version not found"}), 404
         return jsonify({"ok": True})
 
-    @app.route('/load_schedule_version')
-    @admin_required
-    def load_schedule_version():
-        try:
-            year = int(request.args.get('year'))
-            month = int(request.args.get('month'))
-            version = int(request.args.get('version'))
-        except Exception:
-            return jsonify({"error": "Invalid parameters"}), 400
-        db = get_db()
-        row = db.execute(text("SELECT schedule_data FROM saved_schedule_versions WHERE year=:y AND month=:m AND version=:v"), {"y": year, "m": month, "v": version}).mappings().fetchone()
-        if not row:
-            return jsonify({"error": "Not found"}), 404
-        data = coerce_json_column(row['schedule_data'])
-        if data is None:
-            return jsonify({"error": "Invalid or empty schedule data"}), 400
-        return jsonify({"schedule": data})
 
     @app.route('/preassignments_for_month')
     @admin_required
@@ -2558,266 +1759,17 @@ def create_app():
                     enriched[day][lvl] = {"id": si, "name": id_to_name.get(si, str(si))}
         return jsonify(enriched)
 
-    @app.route('/save_schedule_version', methods=['POST'])
-    @admin_required
-    def save_schedule_version():
-        data = request.get_json()
-        try:
-            year = int(data.get('year'))
-            month = int(data.get('month'))
-            schedule = data.get('schedule') or {}
-            publish = bool(data.get('publish', False))
-            overwrite_version_raw = data.get('overwrite_version')
-            overwrite_version = int(overwrite_version_raw) if overwrite_version_raw not in [None, ""] else None
-            version_name = str(data.get('version_name') or '').strip()
-        except Exception:
-            return jsonify({"error": "Invalid payload"}), 400
-        db = get_db()
-        next_ver = 0
-        final_name = ""
-        with db.begin():
-            rows = db.execute(text("SELECT id, name FROM surgeons")).mappings().all()
-            id_to_name = {row["id"]: row["name"] for row in rows}
-            sched_by_name = convert_schedule_ids_to_names(schedule, id_to_name)
-            if overwrite_version is not None:
-                exists = db.execute(
-                    text("SELECT version, version_name FROM saved_schedule_versions WHERE year=:y AND month=:m AND version=:v"),
-                    {"y": year, "m": month, "v": overwrite_version}
-                ).mappings().fetchone()
-                if not exists:
-                    return jsonify({"error": "Overwrite target version not found"}), 404
-                final_name = version_name or exists.get("version_name") or f"v{overwrite_version}"
-                db.execute(
-                    text(
-                        f"UPDATE saved_schedule_versions "
-                        f"SET version_name=:vn, schedule_data={json_cast('d')}, published=:p, updated_at={sql_now()} "
-                        f"WHERE year=:y AND month=:m AND version=:v"
-                    ),
-                    {"vn": final_name, "d": json.dumps(sched_by_name), "p": publish, "y": year, "m": month, "v": overwrite_version}
-                )
-                next_ver = overwrite_version
-            else:
-                row = db.execute(text("SELECT COALESCE(MAX(version),0) AS maxv FROM saved_schedule_versions WHERE year=:y AND month=:m"),
-                                 {"y": year, "m": month}).mappings().fetchone()
-                next_ver = (row['maxv'] or 0) + 1
-                final_name = version_name or f"v{next_ver}"
-                db.execute(
-                    text(f"INSERT INTO saved_schedule_versions (year, month, version, version_name, schedule_data, published) "
-                         f"VALUES (:y, :m, :v, :vn, {json_cast('d')}, :p)"),
-                    {"y": year, "m": month, "v": next_ver, "vn": final_name, "d": json.dumps(sched_by_name), "p": publish}
-                )
-            if publish:
-                db.execute(
-                    text(f"UPDATE saved_schedule_versions SET published = {sql_false()} "
-                         "WHERE year=:y AND month=:m AND version <> :v"),
-                    {"y": year, "m": month, "v": next_ver}
-                )
-        return jsonify({"version": next_ver, "version_name": final_name, "published": publish, "overwrote": overwrite_version is not None})
 
-    @app.route('/save_schedule_version_form', methods=['POST'])
-    @admin_required
-    def save_schedule_version_form():
-        try:
-            year = int(request.form.get('year'))
-            month = int(request.form.get('month'))
-            publish = request.form.get('publish') in ['1', 'true', 'True', 'on']
-            sched_json = request.form.get('schedule_json_ids') or '{}'
-            schedule = json.loads(sched_json)
-            overwrite_version_raw = request.form.get('overwrite_version')
-            overwrite_version = int(overwrite_version_raw) if overwrite_version_raw not in [None, ""] else None
-            version_name = str(request.form.get('version_name') or '').strip()
-        except Exception:
-            flash('Invalid form submission for saving schedule version.', 'error')
-            return redirect(url_for('edit_publish', year=request.form.get('year'), month=request.form.get('month')))
-
-        db = get_db()
-        next_ver = 0
-        final_name = ""
-        with db.begin():
-            rows = db.execute(text("SELECT id, name FROM surgeons")).mappings().all()
-            id_to_name = {row["id"]: row["name"] for row in rows}
-            sched_by_name = convert_schedule_ids_to_names(schedule, id_to_name)
-            if overwrite_version is not None:
-                exists = db.execute(
-                    text("SELECT version, version_name FROM saved_schedule_versions WHERE year=:y AND month=:m AND version=:v"),
-                    {"y": year, "m": month, "v": overwrite_version}
-                ).mappings().fetchone()
-                if not exists:
-                    flash('Overwrite target version not found.', 'error')
-                    return redirect(url_for('edit_publish', year=year, month=month))
-                final_name = version_name or exists.get("version_name") or f"v{overwrite_version}"
-                db.execute(
-                    text(
-                        f"UPDATE saved_schedule_versions "
-                        f"SET version_name=:vn, schedule_data={json_cast('d')}, published=:p, updated_at={sql_now()} "
-                        f"WHERE year=:y AND month=:m AND version=:v"
-                    ),
-                    {"vn": final_name, "d": json.dumps(sched_by_name), "p": publish, "y": year, "m": month, "v": overwrite_version}
-                )
-                next_ver = overwrite_version
-            else:
-                row = db.execute(text("SELECT COALESCE(MAX(version),0) AS maxv FROM saved_schedule_versions WHERE year=:y AND month=:m"),
-                                 {"y": year, "m": month}).mappings().fetchone()
-                next_ver = (row['maxv'] or 0) + 1
-                final_name = version_name or f"v{next_ver}"
-                db.execute(
-                    text(f"INSERT INTO saved_schedule_versions (year, month, version, version_name, schedule_data, published) "
-                         f"VALUES (:y, :m, :v, :vn, {json_cast('d')}, :p)"),
-                    {"y": year, "m": month, "v": next_ver, "vn": final_name, "d": json.dumps(sched_by_name), "p": publish}
-                )
-            if publish:
-                db.execute(
-                    text(f"UPDATE saved_schedule_versions SET published = {sql_false()} "
-                         "WHERE year=:y AND month=:m AND version <> :v"),
-                    {"y": year, "m": month, "v": next_ver}
-                )
-
-        action = "Updated" if overwrite_version is not None else "Saved"
-        flash(f"{action} version v{next_ver} ({final_name}){' and published' if publish else ''}.", 'success')
-        return redirect(url_for('edit_publish', year=year, month=month))
 
     #############################################
     # Start, poll, cancel endpoints
     #############################################
 
     # --- Route to start a new solve job ---
-    @app.route('/start_solve', methods=['POST'])
-    @admin_required
-    def start_solve():
-        data = request.get_json()
-        year, month = int(data['year']), int(data['month'])
-        time_limit_seconds = int(data.get('time_limit_seconds', 30))
-        allow_empty = bool(data.get('allow_empty', False))
-        prior_last_two = data.get('prior_last_two') or {}
-
-        # Build days list
-        days = [
-            datetime.date(year, month, d).isoformat()
-            for d in range(1, calendar.monthrange(year, month)[1] + 1)
-        ]
-
-        # Load previous month’s schedule
-        if month == 1:
-            prev_year, prev_month = year - 1, 12
-        else:
-            prev_year, prev_month = year, month - 1
-
-        db = get_db()
-        # --- Fetch as a mapping so we can use column names ---
-        stmt = text(
-            "SELECT schedule_data FROM saved_schedule "
-            "WHERE year = :y AND month = :m"
-        )
-        result = db.execute(stmt, {"y": prev_year, "m": prev_month})
-        prev_row = result.mappings().fetchone()
-        # Ignore saved previous schedules; rely only on user-provided prior_last_two
-        prev_schedule = None
-
-
-        # Compute HK public holidays
-        hk_h = holidays.HK(years=[year])
-        public_holidays = {
-            d.isoformat() for d in hk_h
-            if d.year == year and d.month == month
-        }
-        # ---- Load preassignments for the current month ----
-        stmt_pre = text(
-            "SELECT preassignment_data FROM preassignments WHERE year = :year AND month = :month"
-        )
-        result_pre = db.execute(stmt_pre, {"year": year, "month": month})
-        row_pre = result_pre.mappings().fetchone()
-        if row_pre and row_pre['preassignment_data'] is not None and row_pre['preassignment_data'] != "":
-            raw_pre = row_pre['preassignment_data']
-            try:
-                preassignments = raw_pre if isinstance(raw_pre, dict) else json.loads(raw_pre)
-            except Exception as e:
-                print("Error decoding preassignments:", e)
-                preassignments = {}
-        else:
-            preassignments = {}
-
-        surgeons = get_all_surgeons()
-        # NLTH surgeon is chosen per month; override the per-surgeon flag accordingly.
-        apply_monthly_nlth(surgeons, year, month)
-        # Half-year horizon prior counts and credits
-        cfg = get_global_config()
-        enable_horizon = str(cfg.get('enable_horizon_fairness','0')) == '1'
-        horizon_prior = None
-        if enable_horizon:
-            from helper import get_horizon_prior_levels_and_credit
-            horizon_prior = get_horizon_prior_levels_and_credit(year, month, surgeons)
-        # Build prev_schedule only from prior_last_two for carry-over spacing
-        if prior_last_two:
-            # Build date strings for last two days of the previous month
-            import calendar as _cal
-            last_day = _cal.monthrange(year if month>1 else year-1, month-1 if month>1 else 12)[1]
-            p_year = year if month>1 else year-1
-            p_month = month-1 if month>1 else 12
-            day_m2 = datetime.date(p_year, p_month, max(1, last_day-1)).isoformat()
-            day_m1 = datetime.date(p_year, p_month, last_day).isoformat()
-            # ensure dict
-            if prev_schedule is None:
-                prev_schedule = {}
-            # convert ids→names for the solver's prev_schedule format
-            id_to_name = {s['id']: s['name'] for s in surgeons}
-            m2 = prior_last_two.get('m2') or {}
-            m1 = prior_last_two.get('m1') or {}
-            if m2:
-                prev_schedule.setdefault(day_m2, {})
-                for lev, sid in m2.items():
-                    name = id_to_name.get(int(sid))
-                    if name:
-                        prev_schedule[day_m2][lev] = name
-            if m1:
-                prev_schedule.setdefault(day_m1, {})
-                for lev, sid in m1.items():
-                    name = id_to_name.get(int(sid))
-                    if name:
-                        prev_schedule[day_m1][lev] = name
-
-        job_id = uuid.uuid4().hex
-        threading.Thread(
-            target=run_solver_job,
-            args=(job_id, days, surgeons, prev_schedule, public_holidays, preassignments, time_limit_seconds, allow_empty, horizon_prior),
-            daemon=True
-        ).start()
-        
-        return jsonify({'job_id': job_id})
 
     # --- Route to poll status of a job ---
-    @app.route('/solve_status/<job_id>')
-    @admin_required
-    def solve_status(job_id):
-        job = solve_jobs.get(job_id)
-        if not job:
-            return jsonify({'status': 'unknown'}), 404
-        resp = {
-            'status': job['status'],
-            'best':   job['best'],
-            'public_holidays': job.get('public_holidays', []),
-        }
-        if job['status'] == 'done':
-            resp['solution'] = job['solution']
-            resp['solver_mode'] = job.get('solver_mode')
-            resp['fallback_used'] = bool(job.get('fallback_used', False))
-            resp['attempt_mode'] = job.get('attempt_mode')
-        elif job['status'] == 'failed':
-            resp['errors'] = job.get('solution', {}).get('errors') if isinstance(job.get('solution'), dict) else None
-            resp['analysis'] = job.get('solution', {}).get('analysis') if isinstance(job.get('solution'), dict) else None
-            resp['solver_mode'] = job.get('solver_mode')
-            resp['fallback_used'] = bool(job.get('fallback_used', False))
-            resp['attempt_mode'] = job.get('attempt_mode')
-        return jsonify(resp)
 
     # --- Route to cancel a running job ---
-    @app.route('/cancel_solve/<job_id>', methods=['POST'])
-    @admin_required
-    def cancel_solve(job_id):
-        job = solve_jobs.get(job_id)
-        if job and job['status'] == 'running':
-            job['cancel'] = True
-            return jsonify({'status': 'cancelling'})
-        return jsonify({'status': 'not_found'}), 404
 
 
 
@@ -2922,6 +1874,10 @@ def create_app():
 # End of App
 ################################################
 
+    from request_calendar import register_request_calendar
+    from scheduling_workspace import register_scheduling_workspace
+    register_request_calendar(app, is_admin_authenticated)
+    register_scheduling_workspace(app, admin_required, solve_jobs)
     return app
 
 #############################################

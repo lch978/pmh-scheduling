@@ -1,0 +1,29 @@
+"""Load the deployed settings and check the app before Gunicorn opens its port."""
+
+from dotenv import load_dotenv
+
+
+def create_app():
+    # Cloud Run settings take precedence over the previous image's configuration.
+    load_dotenv("/app/.env", override=False)
+
+    from app import create_app as create_scheduler_app
+    from helper import ENGINE
+
+    app = create_scheduler_app()
+    client = app.test_client()
+    try:
+        for path, marker in (
+            ("/", b"<title>Saved Schedule for"),
+            ("/availability", b'id="requestCalendar"'),
+            ("/admin_login", b'name="csrf_token"'),
+        ):
+            response = client.get(path, base_url="https://call-list.com", follow_redirects=True)
+            if response.status_code != 200 or marker not in response.data:
+                raise RuntimeError(f"Cloud Run startup check failed for {path} (HTTP {response.status_code})")
+    finally:
+        # The Gunicorn master will fork after preload. Close its database pool first.
+        ENGINE.dispose()
+
+    app.logger.info("Cloud Run startup checks passed for the saved schedule, request calendar, and admin login")
+    return app

@@ -28,7 +28,12 @@ def _run_solver_with_overrides(*, days, surgeons, preassignments, availability, 
 
 
 def _base_config():
+    # These tests isolate fairness and mandatory rules. Soft preferences now use
+    # the unified controls; obsolete legacy flags do not disable the new policy.
+    from scheduling_rules import SOFT_RULES
     return {
+        "scheduling_soft_rules": [dict(id=r["id"], enabled=r["id"] in ("fairness", "primary_avoidance"),
+                                        priority=r["priority"], weight=r["weight"]) for r in SOFT_RULES],
         "fairness_weight": "1000",
         "fairness_cap_uses_credit": "0",
         "enable_fairness_hard_cap": "1",
@@ -77,8 +82,8 @@ def _base_config():
 
 
 class SchedulerFairnessCreditTests(unittest.TestCase):
-    def test_l2g1_primary_monthly_cap_conflicts_with_two_preassigned_1a(self):
-        """L2G1 on 1A when enabled: 1A per month capped by l2g1_1a."""
+    def test_l2g1_primary_preassignments_override_cap_and_report_excess(self):
+        """Approved policy preserves fixed assignments and reports cap overrides."""
         days = ["2026-06-01", "2026-06-02"]
         surgeons = [
             {"id": 1, "name": "PrimaryAB", "call_levels": "1A,1B", "nlth": False, "team": "Team 1"},
@@ -106,7 +111,13 @@ class SchedulerFairnessCreditTests(unittest.TestCase):
             max_calls_config={"1": 10, "2": 10, "3": 10, "4": 10, "l2g1_1a": 1},
         )
         self.assertIsInstance(sched, dict)
-        self.assertIn("errors", sched)
+        self.assertNotIn("errors", sched)
+        for day, row in preassignments.items():
+            for level, sid in row.items():
+                expected = next(s["name"] for s in surgeons if s["id"] == sid)
+                self.assertEqual(sched[day][level], expected)
+        self.assertTrue(any(i["severity"] == "hard" and i["override"]
+                            for i in sched["__report__"]["issues"]))
 
     def test_l2g1_primary_single_1a_preassignment_feasible(self):
         days = ["2026-06-01"]
@@ -136,7 +147,7 @@ class SchedulerFairnessCreditTests(unittest.TestCase):
         self.assertNotIn("errors", sched)
         self.assertEqual(sched.get(days[0], {}).get("1A"), "L2G1Only")
 
-    def test_l2g1_on_1a_forbids_urology_only_on_1b(self):
+    def test_fixed_exceptional_primary_and_ineligible_1b_are_reported(self):
         days = ["2026-06-07"]
         surgeons = [
             {"id": 1, "name": "PrimaryAB", "call_levels": "1A,1B", "nlth": False, "team": "Team 1"},
@@ -161,9 +172,15 @@ class SchedulerFairnessCreditTests(unittest.TestCase):
             max_calls_config={"1": 10, "2": 10, "3": 10, "4": 10, "l2g1_1a": 4, "urology_min": 0, "urology_max": 10},
         )
         self.assertIsInstance(sched, dict)
-        self.assertIn("errors", sched)
+        self.assertNotIn("errors", sched)
+        for day, row in preassignments.items():
+            for level, sid in row.items():
+                expected = next(s["name"] for s in surgeons if s["id"] == sid)
+                self.assertEqual(sched[day][level], expected)
+        self.assertTrue(any(i["severity"] == "hard" and i["override"]
+                            for i in sched["__report__"]["issues"]))
 
-    def test_l2g1_on_1a_prefers_another_l2g1_on_2a(self):
+    def test_retired_pair_preference_does_not_change_hard_supervision(self):
         days = ["2026-06-01"]
         surgeons = [
             {"id": 1, "name": "PrimaryAB", "call_levels": "1A,1B", "nlth": False, "team": "Team 1"},
@@ -192,7 +209,11 @@ class SchedulerFairnessCreditTests(unittest.TestCase):
         self.assertNotIn("errors", sched)
         day_assign = sched.get(days[0], {})
         self.assertEqual(day_assign.get("1A"), "L2G1A")
-        self.assertIn(day_assign.get("2A"), ("L2G1B", "L2G1A"))
+        self.assertIn(day_assign.get("2A"), ("L2G1B", "L2G2"))
+        if day_assign["2A"] == "L2G2":
+            self.assertIsNone(day_assign["2B"])
+        else:
+            self.assertEqual(day_assign["2B"], "Super2B")
 
     def test_l2_group_cap_auto_relax_returns_schedule_when_strict_is_infeasible(self):
         days = ["2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05"]
@@ -219,7 +240,7 @@ class SchedulerFairnessCreditTests(unittest.TestCase):
         self.assertIsInstance(sched_cap_on, dict)
         self.assertNotIn("errors", sched_cap_on)
 
-    def test_l2_group_cap_no_fallback_surfaces_infeasible_error(self):
+    def test_legacy_no_fallback_cannot_make_fairness_hard(self):
         days = ["2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05"]
         surgeons = [
             {"id": 1, "name": "L2G1", "call_levels": "2A", "nlth": False, "team": "Team 1"},
@@ -242,8 +263,10 @@ class SchedulerFairnessCreditTests(unittest.TestCase):
             config=cfg,
         )
         self.assertIsInstance(sched_cap_on, dict)
-        self.assertIn("errors", sched_cap_on)
-        self.assertTrue(any("cap ≤ 1" in msg for msg in sched_cap_on.get("errors", [])))
+        self.assertNotIn("errors", sched_cap_on)
+        g2 = next(c for c in sched_cap_on["__report__"]["cohorts"] if c["id"] == "G2B")
+        self.assertEqual(g2["range"], 2)
+        self.assertEqual(sched_cap_on["__report__"]["fairness_target_status"], "proven_impossible_at_this_priority")
 
         cfg["enable_fairness_hard_cap"] = "0"
         sched_cap_off, _ = _run_solver_with_overrides(
@@ -358,7 +381,7 @@ class SchedulerFairnessCreditTests(unittest.TestCase):
         self.assertEqual(credits[1], 1)  # 3 unavailable/study days => 1 credit at window=2
         self.assertEqual(credits[2], 0)  # only unavailable/study counted; no_call ignored
 
-    def test_manual_credit_changes_do_not_affect_solver_when_fairness_credit_disabled(self):
+    def test_legacy_credit_toggle_cannot_disable_unified_credit(self):
         days = ["2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05"]
         surgeons_a = [
             {"id": 1, "name": "S1", "call_levels": "1A,1B", "nlth": False, "team": "Team 1", "manual_call_credit": 0},
@@ -390,7 +413,12 @@ class SchedulerFairnessCreditTests(unittest.TestCase):
         )
         self.assertNotIn("errors", sched_a)
         self.assertNotIn("errors", sched_b)
-        self.assertEqual(sched_a, sched_b)
+        group_a = next(c for c in sched_a["__report__"]["cohorts"] if c["id"] == "G1")
+        group_b = next(c for c in sched_b["__report__"]["cohorts"] if c["id"] == "G1")
+        self.assertTrue(all(m["credit"] == 0 for m in group_a["members"]))
+        credits = {m["name"]: m["credit"] for m in group_b["members"]}
+        self.assertEqual(credits, {"S1": -3, "S2": 2, "S3": -1})
+        self.assertTrue(all(m["adjusted"] == m["raw"] + m["credit"] for m in group_b["members"]))
 
     def test_allow_empty_prefers_zero_non_2b_empties_when_feasible(self):
         days = ["2026-06-01"]
@@ -601,7 +629,7 @@ class Level34SubgroupTests(unittest.TestCase):
             5,
         )
 
-    def test_level34_max_caps_enforced(self):
+    def test_fixed_level34_cap_excess_is_preserved_and_reported(self):
         days = ["2026-06-01", "2026-06-02", "2026-06-03"]
         surgeons = [
             {"id": 1, "name": "Dual", "call_levels": "3,4", "nlth": False, "team": "Team 1"},
@@ -628,7 +656,13 @@ class Level34SubgroupTests(unittest.TestCase):
             },
         )
         self.assertIsInstance(sched, dict)
-        self.assertIn("errors", sched)
+        self.assertNotIn("errors", sched)
+        for day, row in preassignments.items():
+            for level, sid in row.items():
+                expected = next(s["name"] for s in surgeons if s["id"] == sid)
+                self.assertEqual(sched[day][level], expected)
+        self.assertTrue(any(i["severity"] == "hard" and i["override"]
+                            for i in sched["__report__"]["issues"]))
 
     def test_g4_cohort_includes_level34_dual(self):
         surgeons = [
@@ -675,12 +709,12 @@ class Level34SubgroupTests(unittest.TestCase):
             },
         )
         self.assertIsInstance(sched, dict)
-        self.assertIn("errors", sched)
-        errors_text = " ".join(sched.get("errors", []))
-        self.assertTrue(
-            "Group 4" in errors_text or "Fairness hard cap" in errors_text,
-            f"Expected G4 fairness violation, got: {errors_text}",
-        )
+        self.assertNotIn("errors", sched)
+        g4 = next(c for c in sched["__report__"]["cohorts"] if c["id"] == "G4")
+        self.assertEqual(g4["range"], 2)
+        self.assertFalse(g4["within_target"])
+        self.assertTrue(any(i["code"] == "fairness" and i["cohort"] == "G4"
+                            for i in sched["__report__"]["issues"]))
 
     def test_cohort_summary_g4_includes_level3_for_dual(self):
         surgeons = [
@@ -708,7 +742,7 @@ class Level34SubgroupTests(unittest.TestCase):
 
         g4 = next(g for g in summary["groups"] if g["key"] == "g4")
         g4_by_name = {m["name"]: m for m in g4["members"]}
-        self.assertEqual(g4_by_name["Dual"]["count"], 2)
+        self.assertEqual(g4_by_name["Dual"]["count"], 1)  # One actual call date, two duties.
         self.assertEqual(g4_by_name["Pure4"]["count"], 1)
 
     def test_cohort_horizon_display_combines_prior_and_schedule(self):
@@ -745,19 +779,19 @@ class Level34SubgroupTests(unittest.TestCase):
 
         g4 = next(c for c in display["cards"] if c["key"] == "g4")
         dual = next(m for m in g4["members"] if m["name"] == "Dual")
-        self.assertEqual(dual["prior"], 2)
+        self.assertEqual(dual["prior"], 1)
         self.assertEqual(dual["month"], 2)
-        self.assertEqual(dual["horizon"], 4)
+        self.assertEqual(dual["horizon"], 3)
 
         g2 = next(c for c in display["cards"] if c["key"] == "g2")
         g2_members = {m["name"]: m for s in g2["sections"] for m in s["members"]}
-        self.assertEqual(g2_members["G2"]["prior"], 2)
+        self.assertEqual(g2_members["G2"]["prior"], 1)
         self.assertEqual(g2_members["G2"]["month"], 2)
-        self.assertEqual(g2_members["G2"]["horizon"], 4)
+        self.assertEqual(g2_members["G2"]["horizon"], 3)
 
 
 class L2Group4MaxCallsTests(unittest.TestCase):
-    def test_l2g4_max_2b_and_3_caps_enforced(self):
+    def test_fixed_l2g4_role_cap_excess_is_preserved_and_reported(self):
         days = ["2026-06-01", "2026-06-02"]
         surgeons = [
             {"id": 1, "name": "L2G4", "call_levels": "2B,3", "nlth": False, "team": "Team 1"},
@@ -786,7 +820,13 @@ class L2Group4MaxCallsTests(unittest.TestCase):
             },
         )
         self.assertIsInstance(sched, dict)
-        self.assertIn("errors", sched)
+        self.assertNotIn("errors", sched)
+        for day, row in preassignments.items():
+            for level, sid in row.items():
+                expected = next(s["name"] for s in surgeons if s["id"] == sid)
+                self.assertEqual(sched[day][level], expected)
+        self.assertTrue(any(i["severity"] == "hard" and i["override"]
+                            for i in sched["__report__"]["issues"]))
 
 
 if __name__ == "__main__":

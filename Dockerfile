@@ -1,2 +1,15 @@
-# Recovery image from the previous live Cloud Run revision, pmh-scheduling-taiwan-00051-4ck.
+# Reuse the runtime and deployed configuration from pmh-scheduling-taiwan-00051-4ck.
 FROM asia-east1-docker.pkg.dev/adept-fx-439413-b8/cloud-run-source-deploy/pmh-scheduling/pmh-scheduling-taiwan@sha256:84870ff21a294d8c6ed1ede584ff65d46c32ca15b2dd067ef7d86320cf262c5a
+
+WORKDIR /srv/pmh
+COPY . .
+
+# Report which settings the previous image supplied, without logging their values.
+RUN python -c 'from dotenv import dotenv_values; settings = dotenv_values("/app/.env"); keys = ("DATABASE_URL", "SECRET_KEY", "BASIC_AUTH_USERNAME", "BASIC_AUTH_PASSWORD"); print("Packaged startup settings in the previous image:", ", ".join(key for key in keys if settings.get(key)) or "none")'
+
+# Check the inherited Python dependencies and startup path using a disposable database.
+RUN DATABASE_URL=sqlite:///:memory: K_SERVICE=build-check SECRET_KEY=build-check-secret \
+    BASIC_AUTH_USERNAME=build-check BASIC_AUTH_PASSWORD=build-check \
+    python -c 'from app import create_app; from cloud_run import create_app as create_release; create_app(initialize_db=True); create_release()'
+
+CMD ["gunicorn", "--preload", "-b", "0.0.0.0:8080", "cloud_run:create_app()"]
