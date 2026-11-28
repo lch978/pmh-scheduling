@@ -53,52 +53,33 @@
         You can change month from that page when options are shown.
       </li>
       <li>
-        <strong>Requests &amp; availability</strong> shows a month of group availability and lets surgeons or their delegates submit and remove requests on the same page.
+        <strong>Requests</strong> is where surgeons (or their delegates) submit or remove
+        unavailability, no-call, and study-leave requests for a selected surgeon.
+      </li>
+      <li>
+        <strong>Availability Calendar</strong> is a read-only overview: cohort tabs, a heat map by day
+        (lighter means more surgeons available in that cohort), and a day panel listing who is available or not after you click a date.
       </li>
       <li>
         <strong>Admin Login</strong> is for staff who build schedules, manage surgeons, and publish versions.
       </li>
     </ul>
 
-    <h2>Submit a request</h2>
+    <h2>Submit a request (Requests page)</h2>
     <ol>
-      <li>Open <a href="{{ url_for('availability') }}">Requests &amp; availability</a> and choose a name under its team. Select the surgeon's name above the calendar to reopen the team list.</li>
-      <li>Choose <strong>Unavailable</strong>, <strong>No call</strong> or <strong>Study leave</strong>.</li>
-      <li>Select individual days on the calendar or enter <strong>From</strong> and <strong>Through</strong> for an inclusive range. Use the arrows or month picker to move between months.</li>
-      <li>Choose an availability group and select a count to see the names. Review the draft dates, availability changes and any automatic no-call dates before clicking <strong>Submit request</strong>.</li>
+      <li>Open <a href="{{ url_for('availability') }}">Requests</a> and click your name in the surgeon grid. The page reloads with the calendar for that surgeon.</li>
+      <li>Choose the request type: <strong>Unavailable</strong>, <strong>No Call Request</strong>, or <strong>Study Leave</strong>.</li>
+      <li>Click individual dates on the calendar to add them to your submission (they appear with a dark green background). Click again to remove a date.</li>
+      <li>Use <strong>Jan–Jun</strong> / <strong>Jul–Dec</strong> and the calendar’s <strong>prev / next / today</strong> controls if you need a different part of the year. You can switch between the six-month and month views from the calendar toolbar when needed.</li>
+      <li>Click <strong>Submit Request</strong>. You must have at least one date selected and a request type chosen, or the page will prompt you.</li>
     </ol>
 
-    <p>The day before an unavailable or study-leave date automatically receives a no-call request,
-      including across month boundaries. Automatic entries are labelled on the calendar.
-      Change the source leave to update them; a separate no-call request is retained.</p>
-
-    <h2>Remove a saved request</h2>
-    <p>Choose a surgeon and month, then open <strong>My requests</strong>. On a phone, use the tab above the calendar. Tick the saved ranges to remove and confirm with <strong>Remove selected</strong>.</p>
-
-    {% if session.get('is_admin_logged_in') %}
-    <h2>Create, edit and publish (administrators)</h2>
+    <h2>Delete a request (Requests page)</h2>
     <ol>
-      <li>Open <a href="{{ url_for('schedule_workspace') }}">Scheduling Workspace</a>, choose a month and open a saved version or start a new schedule.</li>
-      <li>Review the previous month's last two days. Published history loads automatically; enter corrections or confirm no calls where history is missing.</li>
-      <li>Choose a time allowance and generate. Required coverage comes first, followed by your soft priorities. Fairness is the highest soft priority by default.</li>
-      <li>Edit assignments directly in the roster. Cells show names only; open a name to see available surgeons first, then no-call surgeons in yellow, then unavailable surgeons in grey. Names are alphabetical within each status. Status includes study leave and automatic/team no-call days. All remain selectable for manual overrides, with ineligible choices labelled. Balance totals update immediately, and the server checks constraints and warnings in the background. Locks preserve selected cells during the next generation; save lasting monthly fixed duties on Preassignment.</li>
-      <li>Save a draft to keep a version. Use Review &amp; publish to check coverage and exceptions before making that version the public call list.</li>
+      <li>With the same surgeon selected, find the existing colored blocks on the calendar (unavailable, no-call, or study-leave).</li>
+      <li>Click a block to mark it for deletion: it gets a <strong>red border</strong>. Click again to unmark.</li>
+      <li>Click <strong>Delete Selected Requests</strong> and confirm in the dialog. Only the marked ranges are removed.</li>
     </ol>
-    <p>On a phone, tap a date in <strong>Month overview</strong> to see its seven duties. Collapse the overview for more room and use the day arrows to move between dates. Open <strong>Setup</strong> for previous-month checks, generation settings and Excel export. <strong>Save draft</strong> and <strong>Review &amp; publish</strong> are at the bottom.</p>
-    <p>In surgeon menus, use arrow keys, Home/End or type the start of a name, then press Enter to select. Use Escape to dismiss the menu, or tap Close on a phone. Tab or clicking outside also dismisses the desktop menu. The previous-month editor uses the same menus.</p>
-    <p>G2 balance is split into G2A (2A-only surgeons) and G2B (2B surgeons, including those qualified for both 2A and 2B). Each group is balanced separately using total call days and existing credits. The 2B+3 subgroup remains in G3.</p>
-    <p>Manual edits and preassignments can override scheduling rules. Exceptions remain reviewable and do not block administrator publication. Empty required duties and unmet minimum targets are reported.</p>
-    <p><a href="{{ url_for('scheduling_priorities') }}">Scheduling Priorities</a> gathers all soft preferences in one page. Advanced controls change their order and weights; weights compare rules within the same priority.</p>
-    <h2>Review and accept exceptions</h2>
-    <ul>
-      <li><strong>Red borders</strong> mark every cell involved in an outstanding hard-rule violation, including both call dates in a rest conflict. Soft-preference warnings are <strong>yellow</strong>; no-call warnings follow the selected hard/soft mode.</li>
-      <li>In <strong>Warnings</strong>, use <strong>Accept exception</strong> for one warning. To accept several, choose a rule under <strong>Accept by rule</strong>. This applies to its current warnings matching the <strong>Show</strong> filter.</li>
-      <li>Accepted warnings move to <strong>Accepted exceptions</strong>. A cell shows a muted dashed mark when it has no other active warning. Use <strong>Restore warning</strong> to restore one, or <strong>Restore all warnings</strong> to restore all current acceptances.</li>
-      <li>Acceptance and restoration are saved with the selected version only when you save a draft or publish. Changed conflicts need review again, and a newly generated schedule starts without acceptances.</li>
-    </ul>
-    <p>Accepting an exception records your review. Generator rules, required coverage and balance calculations still apply.</p>
-    <p>This local copy uses the shared Supabase database. Saving settings, requests, drafts or publication updates records used by the existing application.</p>
-    {% endif %}
 
     <h2>Deadlines</h2>
     <p>
@@ -106,5 +87,10 @@
       You can still submit for later months. Administrators can override those restrictions. Any active deadline and banner text also appear on the Requests page.
     </p>
 
+    <h2>Availability Calendar in short</h2>
+    <p>
+      Open <a href="{{ url_for('cohort_availability') }}">Availability Calendar</a>, pick a cohort tab, scan the heat colors (white toward more availability, red toward less),
+      then click a day to see <strong>Available</strong> and <strong>Not Available</strong> lists for that cohort. This view does not edit requests.
+    </p>
   </div>
 {% endblock %}

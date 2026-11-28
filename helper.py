@@ -440,8 +440,6 @@ def get_level34_subgroup_ids(surgeons):
 
 
 def g3_balance_count_for_sid(sid, counts_by_level, group4_l2_ids):
-    if "_actual_call_days" in counts_by_level:
-        return int(counts_by_level["_actual_call_days"])
     total = counts_by_level.get("3", 0)
     if sid in group4_l2_ids:
         total += counts_by_level.get("2B", 0)
@@ -449,8 +447,6 @@ def g3_balance_count_for_sid(sid, counts_by_level, group4_l2_ids):
 
 
 def g4_balance_count_for_sid(sid, counts_by_level, level34_ids):
-    if "_actual_call_days" in counts_by_level:
-        return int(counts_by_level["_actual_call_days"])
     total = counts_by_level.get("4", 0)
     if sid in level34_ids:
         total += counts_by_level.get("3", 0)
@@ -460,8 +456,7 @@ def g4_balance_count_for_sid(sid, counts_by_level, level34_ids):
 def accumulate_name_schedule_counts(schedule, surgeons):
     """
     Count per-surgeon level assignments from a day -> {level: surgeon name} schedule.
-    Returns role counts plus ``_actual_call_days`` and separate Level-1 day counts.
-    Role counts remain available for role-specific caps; fairness uses actual days.
+    Returns (counts_by_sid, level1_days_by_sid) using the same G1 dedup rule as the solver.
     """
     import datetime as _dt
 
@@ -472,25 +467,13 @@ def accumulate_name_schedule_counts(schedule, surgeons):
         if s.get("name") and s.get("id") is not None
     }
     counts_by_sid = {
-        int(s["id"]): {**{L: 0 for L in levels}, "_actual_call_days": 0}
+        int(s["id"]): {L: 0 for L in levels}
         for s in surgeons
         if s.get("id") is not None
     }
     level1_days_by_sid = {
         int(s["id"]): 0 for s in surgeons if s.get("id") is not None
     }
-
-    def resolve_sid(value):
-        if value in (None, "", -1):
-            return None
-        name = str(value).strip()
-        if name in id_by_name:
-            return id_by_name[name]
-        try:
-            sid = int(value)
-        except (TypeError, ValueError):
-            return None
-        return sid if sid in counts_by_sid else None
 
     for day, assigns in (schedule or {}).items():
         if not isinstance(assigns, dict):
@@ -499,18 +482,26 @@ def accumulate_name_schedule_counts(schedule, surgeons):
             _dt.date.fromisoformat(str(day))
         except Exception:
             continue
-        assigned_today = set()
         for L in levels:
-            sid = resolve_sid(assigns.get(L))
+            name = assigns.get(L)
+            if not name:
+                continue
+            name = str(name).strip()
+            if not name:
+                continue
+            sid = id_by_name.get(name)
             if sid is None or sid not in counts_by_sid:
                 continue
             counts_by_sid[sid][L] += 1
-            assigned_today.add(sid)
-        for sid in assigned_today:
-            counts_by_sid[sid]["_actual_call_days"] += 1
         lvl1_sids_today = set()
         for L in ("1A", "1B"):
-            sid = resolve_sid(assigns.get(L))
+            name = assigns.get(L)
+            if not name:
+                continue
+            name = str(name).strip()
+            if not name:
+                continue
+            sid = id_by_name.get(name)
             if sid is not None and sid in level1_days_by_sid:
                 lvl1_sids_today.add(sid)
         for sid in lvl1_sids_today:
@@ -520,14 +511,12 @@ def accumulate_name_schedule_counts(schedule, surgeons):
 
 
 def cohort_balance_count_for_sid(key, sid, counts_by_sid, level1_days_by_sid, group4_l2_ids, level34_ids):
-    """Count actual call days for a cohort member, retaining old-count compatibility."""
-    if "_actual_call_days" in counts_by_sid.get(sid, {}):
-        return int(counts_by_sid[sid]["_actual_call_days"])
+    """Map raw per-level schedule counts to a cohort fairness total."""
     if key == "g1":
         return int(level1_days_by_sid.get(sid, 0))
     if key == "g2":
         level_counts = counts_by_sid.get(sid, {})
-        return int(level_counts.get("1A", 0) + level_counts.get("2A", 0) + level_counts.get("2B", 0))
+        return int(level_counts.get("2A", 0) + level_counts.get("2B", 0))
     if key == "g3":
         return int(g3_balance_count_for_sid(sid, counts_by_sid.get(sid, {}), group4_l2_ids))
     if key == "g4":
@@ -537,8 +526,8 @@ def cohort_balance_count_for_sid(key, sid, counts_by_sid, level1_days_by_sid, gr
 
 def build_cohort_horizon_display(year: int, month: int, schedule=None, surgeons: list | None = None):
     """
-    Historical half-year totals plus optional current schedule, for retrospective statistics.
-    Scheduling uses build_monthly_cohort_display; these totals never set monthly targets.
+    Half-year horizon totals per fairness cohort: prior published months + optional current schedule.
+    Used by New Schedule cohort balance mini-summary (must match scheduler fairness formulas).
     """
     if surgeons is None:
         surgeons = get_all_surgeons()
@@ -602,12 +591,12 @@ def build_cohort_horizon_display(year: int, month: int, schedule=None, surgeons:
             "sections": [
                 {
                     "key": "g2_supervised",
-                    "label": "2A-only surgeons",
+                    "label": "Supervised 2A",
                     "members": _member_rows("g2", lambda s: _l2_group(s, 1)),
                 },
                 {
                     "key": "g2_supervisors",
-                    "label": "2B surgeons (including 2A+2B-qualified)",
+                    "label": "2A + 2B supervisors",
                     "members": _member_rows("g2", lambda s: _l2_group(s, 2) or _l2_group(s, 3)),
                 },
             ],
@@ -619,7 +608,6 @@ def build_cohort_horizon_display(year: int, month: int, schedule=None, surgeons:
     return {
         "year": year,
         "month": month,
-        "period": "historical_half_year",
         "window_start_month": prior_summary.get("window_start_month"),
         "months_included": prior_summary.get("months_included") or [],
         "cards": cards,
@@ -691,18 +679,11 @@ def update_team_day_prefs(new_prefs):
 # Global Config for No Call Request Handling
 #############################################
 
-def get_raw_global_config():
-    """Read stored values without applying policy defaults or writing to the database."""
+def get_global_config():
     db = get_db()
     result = db.execute(text("SELECT key, value FROM global_config"))
     rows = result.fetchall()
     return {row._mapping['key']: row._mapping['value'] for row in rows}
-
-
-def get_global_config():
-    """Return the effective monthly policy while preserving the stored configuration."""
-    from scheduling_rules import get_effective_config
-    return get_effective_config(get_raw_global_config())
 
 
 def update_global_config(new_config):
@@ -855,12 +836,7 @@ def update_max_calls_config(new_config):
         for group, max_val in new_config.items():
             db.execute(upsert_stmt, {"group": group, "max_val": max_val})
 
-def get_availability_requests(include_derived=True):
-    """Read explicit requests and derive preceding-day no-call requests in memory.
-
-    Explicit requests remain independent of derived requests. Reading the full request
-    window ensures leave on the first of a month protects the preceding month-end.
-    """
+def get_availability_requests():
     db = get_db()
     result = db.execute(text(
         "SELECT surgeon_id, request_type, date FROM surgeon_availability"
@@ -874,9 +850,6 @@ def get_availability_requests(include_derived=True):
             'date': mapping['date'],
             'request_type': mapping['request_type']
         })
-    if include_derived:
-        from scheduling_rules import derive_no_call_requests
-        return derive_no_call_requests(requests)
     return requests
 
 
@@ -884,56 +857,66 @@ BLOCKING_REQUEST_TYPES = ("unavailable", "study_leave", "no_call")
 
 
 def get_g1_g4_cohorts(surgeons: list | None = None):
-    """Return broad eligibility cohorts for the availability overview (NLTH excluded)."""
-    from scheduling_rules import cohort_memberships
+    """
+    Return cohort memberships aligned with the New Schedule G1/G2/G3/G4 logic.
+    """
     if surgeons is None:
         surgeons = get_all_surgeons()
-    labels = {
-        "G1": "G1 (primary calls)",
-        "G2": "G2 (Level-2 calls, including exceptional 1A)",
-        "G3": "G3 (level 3 and 2B+3)",
-        "G4": "G4 (level 4 and 3+4)",
+
+    def has_level(surgeon_obj, level):
+        return level in parse_call_levels(surgeon_obj.get("call_levels", ""))
+
+    group1_members = sorted(
+        [s for s in surgeons if has_level(s, "1A") or has_level(s, "1B")],
+        key=lambda s: (s.get("name", "") or "").lower(),
+    )
+    group2_members = sorted(
+        [s for s in surgeons if get_level2_group(s) in (1, 2, 3)],
+        key=lambda s: (s.get("name", "") or "").lower(),
+    )
+    group4_l2_ids = {
+        int(s["id"])
+        for s in surgeons
+        if s.get("id") is not None and get_level2_group(s) == 4
     }
-    memberships = cohort_memberships(surgeons)
+    level34_ids = get_level34_subgroup_ids(surgeons)
+    group3_members = sorted(
+        [
+            s
+            for s in surgeons
+            if (
+                has_level(s, "3")
+                or (s.get("id") is not None and int(s["id"]) in group4_l2_ids)
+            )
+            and (s.get("id") is None or int(s["id"]) not in level34_ids)
+        ],
+        key=lambda s: (s.get("name", "") or "").lower(),
+    )
+    group4_members = sorted(
+        [s for s in surgeons if has_level(s, "4")],
+        key=lambda s: (s.get("name", "") or "").lower(),
+    )
+
+    def normalize_members(members):
+        normalized = []
+        for surgeon in members:
+            sid = surgeon.get("id")
+            if sid is None:
+                continue
+            normalized.append(
+                {
+                    "id": int(sid),
+                    "name": str(surgeon.get("name", "") or ""),
+                }
+            )
+        return normalized
+
     return [
-        {
-            "key": key.lower(),
-            "label": labels[key],
-            "members": [
-                {"id": int(member["id"]), "name": str(member.get("name", ""))}
-                for member in sorted(memberships.get(key, []), key=lambda s: str(s.get("name", "")).lower())
-            ],
-        }
-        for key in labels
+        {"key": "g1", "label": "G1 (1A+1B)", "members": normalize_members(group1_members)},
+        {"key": "g2", "label": "G2 (2A+2B)", "members": normalize_members(group2_members)},
+        {"key": "g3", "label": "G3 (3 +2B if grp4)", "members": normalize_members(group3_members)},
+        {"key": "g4", "label": "G4 (4 +3 if 3+4)", "members": normalize_members(group4_members)},
     ]
-
-
-def build_monthly_cohort_display(year: int, month: int, schedule=None, surgeons=None,
-                                  availability=None, config=None):
-    """Raw and credit-adjusted current-month fairness; no historical carry-over."""
-    from scheduling_rules import fairness_summary
-    if surgeons is None:
-        surgeons = apply_monthly_nlth(get_all_surgeons(), year, month)
-    if availability is None:
-        availability = get_availability_requests()
-    if config is None:
-        config = get_global_config()
-    days = [datetime.date(year, month, d).isoformat()
-            for d in range(1, calendar.monthrange(year, month)[1] + 1)]
-    groups = fairness_summary(schedule or {}, surgeons, days, availability=availability, config=config)
-    cards = []
-    for group in groups:
-        key = str(group.get("id", group.get("key", ""))).lower()
-        members = []
-        for member in group.get("members", []):
-            row = dict(member)
-            raw = int(row.get("raw", row.get("calls", 0)))
-            row.setdefault("surgeon_id", row.get("id"))
-            row.update({"prior": 0, "month": raw, "this_month": raw, "horizon": raw})
-            members.append(row)
-        cards.append({**group, "key": key, "label": group.get("name", key.upper()), "members": members})
-    return {"year": year, "month": month, "period": "monthly", "months_included": [],
-            "groups": groups, "cards": cards}
 
 
 def build_cohort_availability_calendar(start_date: datetime.date, end_date: datetime.date, surgeons: list | None = None):
@@ -978,7 +961,6 @@ def build_cohort_availability_calendar(start_date: datetime.date, end_date: date
         day_result = {}
         for cohort in cohorts:
             available_names = []
-            available_ids = []
             unavailable_names = []
             for member in cohort["members"]:
                 sid = member["id"]
@@ -987,13 +969,11 @@ def build_cohort_availability_calendar(start_date: datetime.date, end_date: date
                     unavailable_names.append(name)
                 else:
                     available_names.append(name)
-                    available_ids.append(sid)
             day_result[cohort["key"]] = {
                 "total_count": len(cohort["members"]),
                 "available_count": len(available_names),
                 "unavailable_count": len(unavailable_names),
                 "available_names": available_names,
-                "available_ids": available_ids,
                 "unavailable_names": unavailable_names,
             }
         days_payload[day_key] = day_result
@@ -1033,18 +1013,18 @@ def compute_unavailability_credit_by_surgeon(surgeons, availability, days, unava
     for sid, req_list in (availability or {}).items():
         if sid not in credits:
             continue
-        unavailable_dates = set()
+        count_unavail = 0
         for req in req_list or []:
             if req.get('request_type') not in ('unavailable', 'study_leave'):
                 continue
             raw = req.get('date')
             if isinstance(raw, str):
                 if raw in day_set:
-                    unavailable_dates.add(raw)
+                    count_unavail += 1
             elif isinstance(raw, datetime.date):
                 if raw.isoformat() in day_set:
-                    unavailable_dates.add(raw.isoformat())
-        credits[sid] = len(unavailable_dates) // window
+                    count_unavail += 1
+        credits[sid] = count_unavail // window
     return credits
 
 #############################################
@@ -1066,6 +1046,19 @@ def get_published_schedule_version(year: int, month: int):
         ),
         {"y": year, "m": month}
     ).mappings().fetchone()
+    if not row:
+        row = db.execute(
+            text(
+                """
+                SELECT schedule_data
+                FROM saved_schedule_versions
+                WHERE year = :y AND month = :m
+                ORDER BY version DESC
+                LIMIT 1
+                """
+            ),
+            {"y": year, "m": month}
+        ).mappings().fetchone()
     if not row or row.get("schedule_data") in (None, ""):
         return None
     data = row["schedule_data"]
@@ -1203,14 +1196,13 @@ def get_half_year_months_before(month: int):
 
 def build_half_year_cohort_summary(year: int, month: int, surgeons: list | None = None):
     """
-    Build retrospective Jan/Jul-to-date cohort counts, never monthly solver targets.
+    Build Jan/Jul-to-date (prior months only) cohort counts used on New Schedule.
     Data source: published schedules only (via get_published_schedule_version).
     """
     if surgeons is None:
         surgeons = get_all_surgeons()
 
-    surgeons = [s for s in surgeons if not s.get("nlth")]
-    levels = ["1A", "1B", "Urology", "2A", "2B", "3", "4", "_actual_call_days"]
+    levels = ["1A", "1B", "Urology", "2A", "2B", "3", "4"]
     months = get_half_year_months_before(month)
     id_by_name = {s.get("name"): int(s["id"]) for s in surgeons if s.get("name") and s.get("id") is not None}
     counts_by_sid = {int(s["id"]): {L: 0 for L in levels} for s in surgeons if s.get("id") is not None}
@@ -1222,11 +1214,27 @@ def build_half_year_cohort_summary(year: int, month: int, surgeons: list | None 
         sched = get_published_schedule_version(year, m)
         if not sched:
             continue
-        month_counts, month_level1_days = accumulate_name_schedule_counts(sched, surgeons)
-        for sid in counts_by_sid:
-            for level in levels:
-                counts_by_sid[sid][level] += month_counts.get(sid, {}).get(level, 0)
-            level1_days_by_sid[sid] += month_level1_days.get(sid, 0)
+        for _, assigns in (sched or {}).items():
+            if not isinstance(assigns, dict):
+                continue
+            for L in levels:
+                name = assigns.get(L)
+                if not name:
+                    continue
+                sid = id_by_name.get(name)
+                if sid is None or sid not in counts_by_sid:
+                    continue
+                counts_by_sid[sid][L] += 1
+            lvl1_sids_today = set()
+            for L in ("1A", "1B"):
+                name = assigns.get(L)
+                if not name:
+                    continue
+                sid = id_by_name.get(name)
+                if sid is not None and sid in level1_days_by_sid:
+                    lvl1_sids_today.add(sid)
+            for sid in lvl1_sids_today:
+                level1_days_by_sid[sid] += 1
 
     def has_level(surgeon_obj, level):
         return level in parse_call_levels(surgeon_obj.get("call_levels", ""))
@@ -1258,8 +1266,8 @@ def build_half_year_cohort_summary(year: int, month: int, surgeons: list | None 
         return g4_balance_count_for_sid(sid, counts_by_sid.get(sid, {}), level34_ids)
 
     group_definitions = [
-        ("g1", "G1 (primary calls)", group1_members, lambda sid: counts_by_sid.get(sid, {}).get("_actual_call_days", 0)),
-        ("g2", "G2 (including exceptional 1A)", group2_members, lambda sid: counts_by_sid.get(sid, {}).get("_actual_call_days", 0)),
+        ("g1", "G1 (1A+1B)", group1_members, lambda sid: level1_days_by_sid.get(sid, 0)),
+        ("g2", "G2 (2A+2B)", group2_members, lambda sid: counts_by_sid.get(sid, {}).get("2A", 0) + counts_by_sid.get(sid, {}).get("2B", 0)),
         ("g3", "G3 (3 +2B if grp4)", group3_members, g3_count),
         ("g4", "G4 (4 +3 if 3+4)", group4_members, g4_count),
     ]
@@ -1308,7 +1316,6 @@ def build_half_year_cohort_summary(year: int, month: int, surgeons: list | None 
     return {
         "year": year,
         "month": month,
-        "period": "historical_half_year",
         "window_start_month": window_start_month,
         "months_included": months,
         "groups": groups,
@@ -1333,139 +1340,6 @@ def get_prior_last_two(year: int, month: int):
         except Exception:
             return {}
     return {"m2": to_dict(row["m2"]), "m1": to_dict(row["m1"]) }
-
-
-def resolve_prior_context(year: int, month: int, surgeons, overrides=None, confirmed_empty=False):
-    """Resolve prior rest/weekend history without storing or inventing assignments.
-
-    Published history supplies the baseline. Saved and submitted ``m2``/``m1``
-    dictionaries apply role corrections, including explicit blanks. An empty
-    dictionary is *not* confirmation: use ``__confirmed_empty__`` for a date
-    known to have no calls. Submitted overrides may alternatively use ISO dates.
-    """
-    first = datetime.date(int(year), int(month), 1)
-    previous_last = first - datetime.timedelta(days=1)
-    dates = {"m2": (first - datetime.timedelta(days=2)).isoformat(),
-             "m1": previous_last.isoformat()}
-    levels = ("1A", "1B", "Urology", "2A", "2B", "3", "4")
-    by_id = {int(s["id"]): str(s.get("name", "")) for s in surgeons if s.get("id") is not None}
-    by_name = {name: sid for sid, name in by_id.items() if name}
-    published = get_published_schedule_version(previous_last.year, previous_last.month)
-    saved = get_prior_last_two(int(year), int(month))
-    overrides = overrides or {}
-    errors = []
-    if not isinstance(overrides, dict):
-        errors.append("Previous-month corrections must be an object keyed by m2/m1 or date.")
-        overrides = {}
-    for key in overrides:
-        if key not in {*dates, *dates.values()}:
-            errors.append(f"Unexpected prior-history date or key: {key}.")
-
-    def normalize_row(row, label, manual=False):
-        if not isinstance(row, dict):
-            errors.append(f"{label}: prior assignments must be an object.")
-            return {}
-        normalized = {}
-        for level, value in row.items():
-            if level == "__confirmed_empty__":
-                continue
-            if level not in levels:
-                errors.append(f"{label}: unknown duty {level}.")
-                continue
-            if isinstance(value, bool):
-                errors.append(f"{label} {level}: a surgeon ID cannot be a boolean.")
-                continue
-            if value in (None, "", -1, 0, "-1", "0"):
-                normalized[level] = None
-                continue
-            # Stored published schedules use names; manual corrections usually use IDs.
-            if not manual and isinstance(value, str) and not value.isdigit():
-                normalized[level] = str(value)
-                continue
-            try:
-                sid = int(value)
-            except (TypeError, ValueError):
-                sid = by_name.get(str(value))
-            if sid not in by_id:
-                errors.append(f"{label} {level}: unknown surgeon {value}.")
-                continue
-            normalized[level] = by_id[sid]
-        return normalized
-
-    weekend_schedule = {}
-    if isinstance(published, dict):
-        for date_key, row in published.items():
-            try:
-                day = datetime.date.fromisoformat(str(date_key))
-            except (TypeError, ValueError):
-                continue
-            if day.year == previous_last.year and day.month == previous_last.month:
-                weekend_schedule[day.isoformat()] = normalize_row(row, day.isoformat())
-    published_available = bool(weekend_schedule)
-
-    def confirmed_for(alias, date_key):
-        if confirmed_empty is True:
-            return True
-        if isinstance(confirmed_empty, dict):
-            return confirmed_empty.get(alias) is True or confirmed_empty.get(date_key) is True
-        if isinstance(confirmed_empty, (list, tuple, set)):
-            return alias in confirmed_empty or date_key in confirmed_empty
-        return False
-
-    schedule, sources, corrections, missing = {}, {}, {}, []
-    for alias, date_key in dates.items():
-        has_published_day = date_key in weekend_schedule
-        row = dict(weekend_schedule.get(date_key, {}))
-        source = "published" if has_published_day else "missing"
-        combined_correction = {}
-        for raw_correction in (saved.get(alias, {}), overrides.get(alias, overrides.get(date_key, {}))):
-            if not raw_correction:
-                continue
-            if not isinstance(raw_correction, dict):
-                errors.append(f"{date_key}: prior corrections must be an object.")
-                continue
-            explicit_empty = raw_correction.get("__confirmed_empty__") is True
-            if explicit_empty:
-                row = {level: None for level in levels}
-                source = "confirmed_empty"
-            normalized = normalize_row(raw_correction, date_key, manual=True)
-            if normalized:
-                row.update(normalized)
-                source = "manual" if any(v is not None for v in row.values()) else "confirmed_empty"
-            combined_correction.update(raw_correction)
-        if source == "missing" and confirmed_for(alias, date_key):
-            row = {level: None for level in levels}
-            combined_correction["__confirmed_empty__"] = True
-            source = "confirmed_empty"
-        if source == "missing":
-            missing.append(date_key)
-        else:
-            schedule[date_key] = {level: row.get(level) for level in levels}
-            weekend_schedule[date_key] = dict(schedule[date_key])
-        corrections[alias] = combined_correction
-        sources[date_key] = source
-
-    warnings = []
-    if missing:
-        warnings.append("Previous-month call history is missing for " + ", ".join(missing) +
-                        ". Enter the calls or explicitly confirm no calls before generation.")
-    if not published_available:
-        warnings.append("No published previous-month schedule is available; successive-weekend checks use only entered history.")
-    return {
-        "schedule": schedule,
-        "previous_weekend_schedule": weekend_schedule,
-        "dates": dates,
-        "corrections": corrections,
-        "missing_dates": missing,
-        "needs_confirmation": bool(missing),
-        "warnings": warnings,
-        "errors": errors,
-        "sources": sources,
-        "published_available": published_available,
-        "previous_weekend_history_missing": not published_available,
-        "previous_year": previous_last.year,
-        "previous_month": previous_last.month,
-    }
 
 def save_prior_last_two(year: int, month: int, m2: dict, m1: dict):
     db = get_db()

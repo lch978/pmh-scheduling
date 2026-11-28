@@ -4,7 +4,7 @@
 
 PMH Scheduling collects surgeon availability and produces, edits, publishes, and exports monthly call lists using Hong Kong public holidays. Public users view published schedules, submit/remove requests, and inspect cohort availability; session-authenticated administrators manage surgeons, constraints, generation, and schedule versions.
 
-- `app.py` provides the Flask factory, session authentication, public call lists, statistics, and exports. `scheduling_workspace.py` handles generation, editing, and publication. `request_calendar.py` provides the combined requests and availability calendar.
+- `app.py`: Flask `create_app()` factory; routes, session authentication, background solver jobs, schedule serialization, statistics, and Excel exports. There is no module-level `app` object.
 - `scheduler.py`: OR-Tools CP-SAT model in `solve_schedule_or_tools()`, including eligibility, coverage, spacing, supervision, caps, fairness, and infeasibility diagnostics.
 - `helper.py`: SQLAlchemy Core engine, parameterized SQL, schema initialization, configuration, availability, monthly NLTH selection, and shared cohort/history counters. PostgreSQL/Supabase is the intended remote database; SQLite compatibility supports local work. There is no ORM model layer or migration framework.
 - `templates/`: server-rendered Jinja with embedded JavaScript/CSS. `base.html` holds shared design tokens/navigation/CSRF metadata; `new_schedule.html`, `edit_publish.html`, and `availability.html` drive the main workflows. `user_help.html` is the existing user documentation. Calendar/chart libraries load from CDNs; there is no frontend build pipeline.
@@ -24,7 +24,7 @@ python3.11 -m venv ../pmh-scheduling-venv
 python -m pip install -r requirements.txt
 ```
 
-**Select a disposable database before importing application modules.** `helper.py` loads `.env` and creates `ENGINE` at import. By default the app factory uses the existing schema. An explicit `create_app(initialize_db=True)` provisions a disposable test database.
+**Select a disposable database before importing application modules.** `helper.py` loads `.env` and creates `ENGINE` at import; missing `DATABASE_URL` raises an error. Every `create_app()` call runs `init_db()`, which creates/alters tables, backfills data, and seeds defaults. The tracked `surgeon_scheduler.db` is not an automatic/default database and must remain untouched.
 
 Example isolated local session, starting at the repository root with the fresh environment active:
 
@@ -37,7 +37,7 @@ export BASIC_AUTH_USERNAME=local-admin BASIC_AUTH_PASSWORD=local-only-password
 export FLASK_ENV=development PYTHONDONTWRITEBYTECODE=1
 export PYTHONPATH="$repo_root"
 cd "$scratch_dir"
-python -m flask --app 'app:create_app(initialize_db=True)' run --host 127.0.0.1 --port 5000
+python -m flask --app 'app:create_app()' run --host 127.0.0.1 --port 5000
 ```
 
 The example uses disposable local credentials. Export settings before Python starts rather than relying on `.env`. Running `python app.py` from the root also starts the app (default port 5000, configurable via `PORT`; debug only with `FLASK_DEBUG=1`), but creates artifacts in that working directory.
@@ -52,7 +52,7 @@ The example uses disposable local credentials. Export settings before Python sta
   Tests mock database-backed helpers. Keep solver runs outside the repository: `_debug_log()` appends `debug-e91910.log` in the current directory even when `solver_debug=0`.
 - **Lint:** no configured lint command exists. Follow surrounding style and run `git diff --check` from the repository root; this checks whitespace, not Python correctness.
 - **Build/run:** there is no separate application compilation step. The container recipe is `docker build -t pmh-scheduling .`; its entry point is `gunicorn -b 0.0.0.0:8080 'app:create_app()'`. Read the packaging warning below before building. `Procfile.txt` references the absent `app:app` and should not be used as the run command.
-- **Deployment.** Cloud Build checks a tagged Cloud Run revision in `asia-east2` before switching traffic, then checks call-list.com. Production startup needs `DATABASE_URL`, `SECRET_KEY`, `BASIC_AUTH_USERNAME`, and `BASIC_AUTH_PASSWORD` from the Cloud Run runtime settings. Use disposable data for local validation.
+- **Deployment:** `cloudbuild.yaml` builds/pushes an image and immediately deploys Cloud Run in `asia-east2` with unauthenticated access. Do not run it as a validation check or deploy without explicit permission.
 
 Verification status at initial documentation: setup, server startup, and container builds were not executed. The isolated unittest command was attempted but collection failed with `ModuleNotFoundError: flask`; no regression tests executed. These recipes are source-derived and must be reverified in a configured environment. SQLite success would not verify PostgreSQL behavior.
 
@@ -89,7 +89,7 @@ Jobs are process-local and disappear on restart; changing worker counts or insta
 - Never print, copy into documentation, or commit secret values, connection URLs, session cookies, staff records, or sensitive logs. `.env`, the database, logs, `venv/`, and bytecode are already tracked; leave them untouched unless specifically in scope. Do not assume tracked artifacts are safe to expose.
 - Preserve session-based `admin_required`, global Flask-WTF CSRF protection, hidden form `csrf_token`, and JSON `X-CSRFToken` headers from the base meta tag. Public request submission/removal and cohort views are intentional existing behavior; do not silently change their access policy.
 - Preserve cookie/header/request-size protections. The code defaults to `SECRET_KEY="dev-key"` and development cookie settings; these defaults do not establish production safety. Login redirect validation and public request ownership protection also need separate review if security work is requested.
-- **Container packaging.** Keep the `.dockerignore` allowlist aligned with the modules, templates, and static files the app uses at runtime.
+- **Packaging risk:** Docker recognizes `.dockerignore`, but this repository has only `.dockerignore.txt`. With `COPY . .`, an image may contain `.env`, the database, logs, Git metadata, and the vendored environment. Do not build/publish an image until its context/exclusions have been explicitly reviewed; any deployment-file fix must be separately authorized and scoped.
 
 ## Testing and definition of done
 
