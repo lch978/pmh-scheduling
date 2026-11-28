@@ -53,6 +53,7 @@ The example uses disposable local credentials. Export settings before Python sta
 - **Lint:** no configured lint command exists. Follow surrounding style and run `git diff --check` from the repository root; this checks whitespace, not Python correctness.
 - **Build/run.** The Dockerfile uses the previous production image from the private Artifact Registry. For local application testing use the disposable database command above.
 - **Deployment.** The live Cloud Build trigger builds the Dockerfile and deploys `pmh-scheduling-taiwan` in `asia-east1`. Gunicorn preloads `cloud_run:create_app()`, which loads the existing settings and checks the saved schedule, requests calendar, and login page before opening the listening port. Cloud Run environment variables take precedence over the previous image's configuration. Use disposable data for local validation.
+- **Sessions.** Set `SECRET_KEY` in the Cloud Run runtime to keep sessions valid across image releases. Without that setting, the app uses a random key generated during the private image build and shared by instances of that image.
 
 Verification status at initial documentation: setup, server startup, and container builds were not executed. The isolated unittest command was attempted but collection failed with `ModuleNotFoundError: flask`; no regression tests executed. These recipes are source-derived and must be reverified in a configured environment. SQLite success would not verify PostgreSQL behavior.
 

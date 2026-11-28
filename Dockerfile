@@ -7,9 +7,12 @@ COPY . .
 # Report which settings the previous image supplied, without logging their values.
 RUN python -c 'from dotenv import dotenv_values; settings = dotenv_values("/app/.env"); keys = ("DATABASE_URL", "SECRET_KEY", "BASIC_AUTH_USERNAME", "BASIC_AUTH_PASSWORD"); print("Packaged startup settings in the previous image:", ", ".join(key for key in keys if settings.get(key)) or "none")'
 
+# Keep a strong session key consistent across instances of this image.
+RUN umask 077 && python -c 'from pathlib import Path; from secrets import token_urlsafe; Path("/srv/pmh/.session-key").write_text(token_urlsafe(48), encoding="ascii")'
+
 # Check the inherited Python dependencies and startup path using a disposable database.
 RUN DATABASE_URL=sqlite:///:memory: K_SERVICE=build-check SECRET_KEY=build-check-secret \
     BASIC_AUTH_USERNAME=build-check BASIC_AUTH_PASSWORD=build-check \
-    python -c 'from app import create_app; from cloud_run import create_app as create_release; create_app(initialize_db=True); create_release()'
+    python -c 'import os; from app import create_app; from cloud_run import create_app as create_release; create_app(initialize_db=True); os.environ["SECRET_KEY"] = ""; create_release()'
 
 CMD ["gunicorn", "--preload", "-b", "0.0.0.0:8080", "cloud_run:create_app()"]

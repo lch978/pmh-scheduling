@@ -1,11 +1,16 @@
 """Load the deployed settings and check the app before Gunicorn opens its port."""
 
+import os
+from pathlib import Path
+
 from dotenv import load_dotenv
 
 
 def create_app():
     # Cloud Run settings take precedence over the previous image's configuration.
     load_dotenv("/app/.env", override=False)
+    if not os.environ.get("SECRET_KEY"):
+        os.environ["SECRET_KEY"] = Path(__file__).with_name(".session-key").read_text(encoding="ascii")
 
     from app import create_app as create_scheduler_app
     from helper import ENGINE
