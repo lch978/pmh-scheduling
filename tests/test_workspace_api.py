@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -87,6 +88,11 @@ class WorkspaceApiTests(unittest.TestCase):
 
     def post_json(self, route, payload):
         return self.client.post(route, json=payload, headers={"X-CSRFToken": self.csrf_token})
+
+    def stream_solve(self, **fields):
+        return self.client.post("/start_solve", json=self.payload(**fields), headers={
+            "X-CSRFToken": self.csrf_token, "Accept": "application/x-ndjson",
+        }, buffered=False)
 
     def payload(self, **extra):
         return {"year": self.year, "month": self.month, **extra}
@@ -778,6 +784,81 @@ class WorkspaceApiTests(unittest.TestCase):
         self.assertEqual(loaded['accepted_exceptions'], [])
         self.assertFalse(any(issue['accepted'] for issue in loaded['report']['issues']))
         self.assertEqual(self.stored_exception_envelope(version)['version_id'], old_id)
+
+    def test_generation_stream_delivers_progress_and_roster_without_a_poll_or_database_write(self):
+        self.login()
+        self.app.config["SOLVE_REQUEST_BUDGET_SECONDS"] = 290
+        self.app.config["SOLVE_SEARCH_WORKERS"] = 2
+
+        def solve(**kwargs):
+            self.assertEqual(kwargs["preassignments"][self.first_day]["3"], 5)
+            self.assertIsNotNone(kwargs["request_deadline"])
+            self.assertEqual(kwargs["num_search_workers"], 2)
+            kwargs["progress_callback"]({"stage": "clinical_coverage"})
+            return {self.first_day: {"3": "Third Caller"}, "__solver_mode__": "test_mode"}, 7
+
+        with self.capture_writes() as writes, patch("scheduler.solve_schedule_or_tools", side_effect=solve):
+            response = self.stream_solve(confirmed_empty=True, preassignments={self.first_day: {"3": 5}})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.mimetype, "application/x-ndjson")
+            self.assertTrue(response.cache_control.no_store)
+            updates = [json.loads(line) for line in response.response if line.strip()]
+        self.assertEqual(writes, [])
+        self.assertEqual([u["status"] for u in updates], ["running", "running", "done"])
+        self.assertEqual(updates[1]["progress"]["stage"], "clinical_coverage")
+        result = updates[-1]
+        self.assertNotIn("job_id", result)
+        self.assertNotIn("cancel_event", result)
+        self.assertEqual(len(result["solution"]), 28)
+        self.assertEqual(result["solution"][self.first_day]["3"], 5)
+        self.assertEqual(result["best"], 7)
+        self.assertEqual(result["solver_mode"], "test_mode")
+        self.assertEqual(result["accepted_exceptions"], [])
+        self.assertIn("cohorts", result["report"])
+
+    def test_stream_disconnect_signals_the_active_solver(self):
+        self.login()
+        stopped = threading.Event()
+
+        def solve(**kwargs):
+            kwargs["progress_callback"]({"stage": "clinical_coverage"})
+            if kwargs["cancel_event"].wait(5):
+                stopped.set()
+            return {"errors": ["Stopped"]}, None
+
+        with patch("scheduler.solve_schedule_or_tools", side_effect=solve):
+            response = self.stream_solve(confirmed_empty=True)
+            try:
+                chunks = iter(response.response)
+                self.assertEqual(json.loads(next(chunks))["status"], "running")
+                self.assertEqual(json.loads(next(chunks))["progress"]["stage"], "clinical_coverage")
+            finally:
+                response.close()
+            self.assertTrue(stopped.wait(2))
+
+    def test_stream_returns_errors_and_diagnostics_without_an_incomplete_roster(self):
+        self.login()
+        failure = {"errors": ["No solution"], "analysis": {"stage": "coverage"}, "__report__": {"stages": []}}
+        with patch("scheduler.solve_schedule_or_tools", return_value=(failure, None)):
+            response = self.stream_solve(confirmed_empty=True)
+            last = json.loads(response.data.splitlines()[-1])
+        self.assertEqual(last["status"], "failed")
+        self.assertEqual(last["errors"], failure["errors"])
+        self.assertEqual(last["analysis"], failure["analysis"])
+        self.assertEqual(last["report"], failure["__report__"])
+        self.assertNotIn("solution", last)
+
+    def test_stream_keeps_authentication_csrf_and_prior_checks(self):
+        self.csrf_token = self.get_token()
+        self.assertEqual(self.stream_solve().status_code, 302)
+        self.login()
+        with patch.object(scheduling_workspace.threading, "Thread") as thread:
+            response = self.stream_solve()
+            self.assertEqual(response.status_code, 409)
+            self.assertTrue(response.get_json()["prior"]["needs_confirmation"])
+            self.csrf_token = ""
+            self.assertEqual(self.stream_solve(confirmed_empty=True).status_code, 400)
+            thread.assert_not_called()
 
     def test_generation_starts_with_no_accepted_exceptions(self):
         self.login()

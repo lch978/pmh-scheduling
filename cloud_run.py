@@ -16,6 +16,11 @@ def create_app():
     from helper import ENGINE
 
     app = create_scheduler_app()
+    # Cloud Run's default request timeout is five minutes. Include data loading
+    # and model setup in that window, leaving time for validation and delivery.
+    app.config["SOLVE_REQUEST_BUDGET_SECONDS"] = 290
+    # Each CP-SAT search worker keeps its own model and search state.
+    app.config["SOLVE_SEARCH_WORKERS"] = 2
     client = app.test_client()
     try:
         for path, marker in (

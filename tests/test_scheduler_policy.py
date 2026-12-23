@@ -358,6 +358,14 @@ class ApprovedSchedulerPolicyTests(unittest.TestCase):
         later = result["__report__"]["stages"][1:]
         self.assertTrue(any(stage["status"] == "UNKNOWN" and stage["incumbent_from_earlier_stage"] for stage in later))
 
+    def test_stream_deadline_includes_preparation_and_preserves_shorter_user_budget(self):
+        day = "2026-06-01"
+        with patch("time.monotonic", return_value=100.0):
+            for deadline, expected in ((102.0, 2.0), (200.0, 3.0)):
+                result = solve([day], [surgeon(1, "1A")], request_deadline=deadline)
+                self.assertEqual(result["__report__"]["time_limit_seconds"], expected)
+                self.assertEqual(result[day]["1A"], "Surgeon 1")
+
     def test_cancelled_before_solving_reports_cancellation(self):
         event = threading.Event()
         event.set()

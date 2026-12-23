@@ -6,13 +6,15 @@ Supabase database happen only through explicit authenticated save actions.
 import calendar
 import datetime as dt
 import json
+from queue import Empty, SimpleQueue
 import re
 import threading
+import time
 import uuid
 from zoneinfo import ZoneInfo
 
 import holidays
-from flask import current_app, flash, jsonify, redirect, render_template, request, url_for
+from flask import Response, current_app, flash, jsonify, redirect, render_template, request, url_for
 from sqlalchemy import text
 
 import helper as h
@@ -571,18 +573,23 @@ def register_scheduling_workspace(app, admin_required, solve_jobs):
         except (TypeError, ValueError) as error:
             return jsonify(error=str(error)), 400
 
-    def run_job(job_id, ctx, preassignments, limit):
-        job = solve_jobs[job_id]
+    def job_result(job):
+        return {key: value for key, value in job.items() if key != 'cancel_event'}
+
+    def run_job(job, ctx, preassignments, limit, updates=None, deadline=None):
         with app.app_context():
             try:
                 from scheduler import solve_schedule_or_tools
                 def progress(info):
                     job['progress'] = info
+                    if updates is not None:
+                        updates.put(dict(status='running', progress=info))
                 solution, objective = solve_schedule_or_tools(
                     days=ctx['days'], surgeons=ctx['surgeons'],
                     prev_schedule=ctx['prior'].get('previous_weekend_schedule') or ctx['prior'].get('schedule'),
                     public_holidays=ctx['holidays'], preassignments=preassignments,
-                    time_limit_seconds=limit, allow_empty=True,
+                    time_limit_seconds=limit, request_deadline=deadline, allow_empty=True,
+                    num_search_workers=app.config.get('SOLVE_SEARCH_WORKERS', 8),
                     cancel_event=job['cancel_event'], progress_callback=progress,
                     config_override=ctx['config'], max_calls_override=ctx['max_calls'],
                     availability_override=ctx['availability'], team_day_prefs_override=ctx['team_day_prefs'])
@@ -601,12 +608,40 @@ def register_scheduling_workspace(app, admin_required, solve_jobs):
                            solver_mode=solution.get('__solver_mode__', 'monthly_priority'),
                            fallback_used=False, attempt_mode='maximum_coverage')
             except Exception as error:
-                app.logger.error('Local scheduling job failed (%s)', type(error).__name__)
-                job.update(status='failed', errors=['The solver could not complete. Review the local server log.'])
+                app.logger.error('Scheduling job failed (%s)', type(error).__name__)
+                job.update(status='failed', errors=['The solver could not complete. Please try again.'])
+            finally:
+                if updates is not None:
+                    updates.put(job_result(job))
+
+    def stream_job(job, ctx, fixed, limit, deadline):
+        # Cloud Run may send a follow-up poll to another instance. Keep this
+        # request active for the entire solve and release its DB connection
+        # through normal Flask teardown before iterating the response.
+        updates = SimpleQueue()
+        worker = threading.Thread(target=run_job, args=(job, ctx, fixed, limit, updates, deadline), daemon=True)
+        try:
+            yield app.json.dumps(dict(status='running', progress=job['progress'])) + '\n'
+            worker.start()
+            while True:
+                try:
+                    update = updates.get(timeout=2)
+                except Empty:
+                    # Keep the connection active and detect disconnected clients
+                    # even while CP-SAT is in a long search stage.
+                    yield '\n'
+                    continue
+                yield app.json.dumps(update) + '\n'
+                if update['status'] != 'running':
+                    return
+        finally:
+            if job['status'] == 'running':
+                job['cancel_event'].set()
 
     @app.route('/start_solve', methods=['POST'])
     @admin_required
     def start_solve():
+        started = time.monotonic()
         data = request.get_json(silent=True) or {}
         try:
             year, month = _month(data)
@@ -621,10 +656,18 @@ def register_scheduling_workspace(app, admin_required, solve_jobs):
                 fixed = _schedule_ids(data['preassignments'] or {}, ctx['surgeons'], year, month, fixed=True)
         except (TypeError, ValueError) as error:
             return jsonify(error=str(error)), 400
+        job = dict(status='running', best=None, accepted_exceptions=[], progress={'stage': 'Preparing model'},
+                   public_holidays=sorted(ctx['holidays']), cancel_event=threading.Event())
+        if request.accept_mimetypes.best_match(['application/json', 'application/x-ndjson']) == 'application/x-ndjson':
+            budget = app.config.get('SOLVE_REQUEST_BUDGET_SECONDS')
+            deadline = started + budget if budget else None
+            return Response(stream_job(job, ctx, fixed, limit, deadline), mimetype='application/x-ndjson',
+                            headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', 'Vary': 'Accept'})
+
+        # Older clients still expect a job ID and the status/cancel endpoints.
         job_id = uuid.uuid4().hex
-        solve_jobs[job_id] = dict(status='running', best=None, accepted_exceptions=[], progress={'stage': 'Preparing model'},
-                                 public_holidays=sorted(ctx['holidays']), cancel_event=threading.Event())
-        threading.Thread(target=run_job, args=(job_id, ctx, fixed, limit), daemon=True).start()
+        solve_jobs[job_id] = job
+        threading.Thread(target=run_job, args=(job, ctx, fixed, limit), daemon=True).start()
         return jsonify(job_id=job_id)
 
     @app.route('/solve_status/<job_id>')
@@ -632,8 +675,8 @@ def register_scheduling_workspace(app, admin_required, solve_jobs):
     def solve_status(job_id):
         job = solve_jobs.get(job_id)
         if not job:
-            return jsonify(status='unknown'), 404
-        return jsonify({key: value for key, value in job.items() if key != 'cancel_event'})
+            return jsonify(status='unknown', error='This job is no longer available. Reload the workspace and generate again.'), 404
+        return jsonify(job_result(job))
 
     @app.route('/cancel_solve/<job_id>', methods=['POST'])
     @admin_required

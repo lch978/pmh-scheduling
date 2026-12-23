@@ -88,5 +88,5 @@
   <dialog id="publishDialog" class="sw-dialog" aria-labelledby="publishDialogTitle"><form method="dialog"><header><h2 id="publishDialogTitle">Publish this call list?</h2><button class="sw-icon-button" value="cancel" aria-label="Close publication review">×</button></header><p id="publishReviewText"></p><div id="publishReviewWarnings"></div><p class="sw-note">This updates the shared Supabase database and makes this version the public call list for the selected month.</p><footer><button class="btn btn-ghost" value="cancel">Keep reviewing</button><button class="btn btn-success" value="publish">Publish schedule</button></footer></form></dialog>
 </div>
 <script defer src="{{ url_for('static', filename='js/surgeon_picker.js') }}"></script>
-<script defer src="{{ url_for('static', filename='js/schedule_workspace.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/schedule_workspace.js', v='stream-1') }}"></script>
 {% endblock %}

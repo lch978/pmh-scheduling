@@ -519,7 +519,10 @@ def solve_schedule_or_tools(
     stages.append(("optional_work_tiebreak", optional_work, []))
     for (day, role, sid), variable in x.items():
         model.AddHint(variable, int(fixed.get((day, role)) == sid))
-    deadline = time.monotonic() + max(0.05, float(time_limit_seconds))
+    started = time.monotonic()
+    if overrides.get("request_deadline") is not None:
+        time_limit_seconds = max(0.05, min(float(time_limit_seconds), overrides["request_deadline"] - started))
+    deadline = started + max(0.05, float(time_limit_seconds))
     stage_results = []
     best_solver, best_status = None, None
     cancel_event = overrides.get("cancel_event")

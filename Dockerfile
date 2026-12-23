@@ -15,4 +15,6 @@ RUN DATABASE_URL=sqlite:///:memory: K_SERVICE=build-check SECRET_KEY=build-check
     BASIC_AUTH_USERNAME=build-check BASIC_AUTH_PASSWORD=build-check \
     python -c 'import os; from app import create_app; from cloud_run import create_app as create_release; create_app(initialize_db=True); os.environ["SECRET_KEY"] = ""; create_release()'
 
-CMD ["gunicorn", "--preload", "-b", "0.0.0.0:8080", "cloud_run:create_app()"]
+# A threaded worker can keep a generation response open past the sync worker
+# timeout and still serve the public schedule and other requests.
+CMD ["gunicorn", "--preload", "--threads", "4", "-b", "0.0.0.0:8080", "cloud_run:create_app()"]

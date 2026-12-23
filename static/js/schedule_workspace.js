@@ -7,7 +7,7 @@
   const clone = value => JSON.parse(JSON.stringify(value || {}));
   const phoneLayout = window.matchMedia('(max-width: 900px)');
   const surgeonPicker = new window.SurgeonPicker(root, phoneLayout);
-  const state = {context:null,schedule:{},locks:{},manual:{},report:null,accepted:new Set(),reviewReady:false,optimization:null,version:null,published:false,dirty:false,revision:0,contextToken:0,validationToken:0,runToken:0,job:null,poll:null,validationTimer:null,priorDirty:{m1:{},m2:{}},busy:false,saving:false};
+  const state = {context:null,schedule:{},locks:{},manual:{},report:null,accepted:new Set(),reviewReady:false,optimization:null,version:null,published:false,dirty:false,revision:0,contextToken:0,validationToken:0,generation:null,validationTimer:null,priorDirty:{m1:{},m2:{}},busy:false,saving:false};
   let phoneDay = null;
   let phoneTab = 'Roster';
   let desktopTab = 'Balance';
@@ -21,9 +21,32 @@
   const fullDayLabel = day => fullDayFormat.format(new Date(`${day}T12:00:00Z`));
   const monthLabel = () => { const {year,month}=monthParts(); return new Intl.DateTimeFormat('en-GB',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(year,month-1,1))); };
   function message(text,kind='info') { const el=$('workspaceMessage'); $('workspaceMessageText').textContent=text; el.className=`sw-message ${kind}`; el.hidden=!text; }
-  async function api(url,body,options={}) {
-    const response=await fetch(url,{credentials:'same-origin',...options,method:body===undefined?'GET':'POST',headers:{Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json','X-CSRFToken':csrf}),...(options.headers||{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+  async function readGeneration(response, onProgress) {
+    // Network chunks can split a JSON line or contain several updates.
+    const reader = response.body?.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '', result;
+    while (true) {
+      const {value, done} = reader ? await reader.read() : {done: true};
+      buffer += reader ? decoder.decode(value, {stream: !done}) : await response.text();
+      const lines = buffer.split('\n');
+      buffer = done ? '' : lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const update = JSON.parse(line);
+        if (update.status === 'running') onProgress(update.progress);
+        else result = update;
+      }
+      if (done) break;
+    }
+    if (!result) throw new Error('The connection ended before the schedule arrived. Please try again.');
+    return result;
+  }
+  async function api(url,body,{onProgress, ...options}={}) {
+    const accept = onProgress ? 'application/x-ndjson' : 'application/json';
+    const response=await fetch(url,{credentials:'same-origin',...options,method:body===undefined?'GET':'POST',headers:{Accept:accept,...(body===undefined?{}:{'Content-Type':'application/json','X-CSRFToken':csrf}),...(options.headers||{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
     const type=response.headers.get('content-type')||'';
+    if (onProgress && response.ok && type.includes('application/x-ndjson')) return readGeneration(response, onProgress);
     if(!type.includes('application/json')) throw new Error(response.redirected?'Your administrator session has expired. Sign in again, then reload this page.':'The server did not return a valid response. Your changes have not been saved.');
     const data=await response.json();
     if(!response.ok || data.error) throw new Error(data.error || data.message || (Array.isArray(data.errors)?data.errors.join(' '):`Request failed (${response.status}).`));
@@ -85,7 +108,7 @@
     $('loadMonthButton').disabled = !chooseMonth;
     root.querySelectorAll('#rosterTable select,#rosterTable button,#priorEditor select,#priorEditor button').forEach(el=>el.disabled=disabled);
     if(disabled)surgeonPicker.close();
-    $('cancelSolveButton').disabled=!state.job;reviewControls();
+    $('cancelSolveButton').disabled=!state.generation;reviewControls();
   }
   function initialPhoneDay(days) {
     const today = new Intl.DateTimeFormat('sv-SE', {
@@ -413,7 +436,7 @@
     if(state.dirty&&!window.confirm('Discard the unsaved schedule changes and open this month?')){restoreMonthInput();return;}
     const parts=selectedMonthParts();if(!parts.year||parts.month<1||parts.month>12){message('Choose a valid month.','error');return;}
     root.classList.remove('sw-month-error');
-    const token=++state.contextToken;state.validationToken++;state.runToken++;clearTimeout(state.poll);clearTimeout(state.validationTimer);state.context=null;state.reviewReady=false;availabilityControls();message('Loading month…');
+    const token=++state.contextToken;state.validationToken++;clearTimeout(state.validationTimer);state.context=null;state.reviewReady=false;availabilityControls();message('Loading month…');
     try {
       const context=await api(`/api/scheduling/context?year=${parts.year}&month=${parts.month}`);
       if(token!==state.contextToken)return;
@@ -455,29 +478,67 @@
       $('priorDetails').open=true;message('Review the previous month first: enter the missing calls or confirm those dates had no calls.','error');$('priorDetails').scrollIntoView({behavior:'smooth',block:'center'});return;
     }
     if(state.dirty&&!window.confirm('Generate a new schedule? Locked assignments will stay; other unsaved assignments may change.'))return;
-    const token=++state.runToken,contextToken=state.contextToken;state.busy=true;availabilityControls();message('');$('solveProgress').hidden=false;$('solveStage').textContent='Starting generation…';
+    const controller = new AbortController();
+    state.generation = controller;
+    state.busy = true;
+    availabilityControls();
+    message('');
+    $('solveProgress').hidden = false;
+    $('solveStage').textContent = 'Starting generation…';
     try {
-      const data=await api('/start_solve',{...monthParts(),time_limit_seconds:Number($('solveSeconds').value),allow_empty:true,preassignments:clone(state.locks),prior_last_two:priors,prior_m1:priors.m1,prior_m2:priors.m2,confirmed_empty:$('priorConfirmedEmpty').checked});
-      if(token!==state.runToken||contextToken!==state.contextToken)return;
-      if(!data.job_id)throw new Error('The server did not start a generation job.');state.job=data.job_id;availabilityControls();
-      const poll=async()=>{
-        try {
-          const job=await api(`/solve_status/${encodeURIComponent(data.job_id)}`);
-          if(token!==state.runToken||contextToken!==state.contextToken)return;
-          $('solveStage').textContent=String(job.progress?.stage||job.stage||job.message||'Optimizing the schedule…').replace(/_/g,' ');
-          if(job.status==='done'||job.status==='completed'){
-            const raw=job.solution||job.schedule||{};if(raw.errors)throw new Error(raw.errors.join(' '));
-            state.schedule=normalize(raw);state.accepted=new Set();state.manual={};state.report=job.report||raw.__report__||{};state.optimization=state.report.stages?clone(state.report):(state.report.optimization||job.optimization||null);state.revision++;state.version=null;state.published=false;$('versionName').value='';finishSolve();renderVersions();renderRoster();setDirty();renderReport(state.report);$('validationMetric').textContent='Up to date';message('Schedule generated. Review balance and warnings, then save a draft or publish.','success');
-            if (phoneLayout.matches) activateTab('Roster');
-          } else if(['error','failed','cancelled','canceled'].includes(job.status)) {
-            finishSolve();if(job.report?.issues)renderReport(job.report);message(job.status.startsWith('cancel')?'Generation stopped. Your previous schedule is unchanged.':job.error||job.message||'No schedule could be generated. Review the constraints and fixed assignments.',job.status.startsWith('cancel')?'info':'error');
-          } else {state.poll=setTimeout(poll,900);}
-        }catch(error){if(token===state.runToken){const id=state.job;finishSolve();if(id)api(`/cancel_solve/${encodeURIComponent(id)}`,{}).catch(()=>{});message(`Generation could not be completed: ${error.message}`,'error');}}
-      };poll();
-    }catch(error){if(token===state.runToken){finishSolve();message(error.message,'error');}}
+      const job = await api('/start_solve', {
+        ...monthParts(), time_limit_seconds: Number($('solveSeconds').value), allow_empty: true,
+        preassignments: clone(state.locks), prior_last_two: priors, confirmed_empty: $('priorConfirmedEmpty').checked,
+      }, {
+        signal: controller.signal,
+        onProgress(progress) {
+          if (!controller.signal.aborted) {
+            $('solveStage').textContent = String(progress?.stage || 'Optimizing the schedule…').replace(/_/g, ' ');
+          }
+        },
+      });
+      if (controller.signal.aborted) return;
+      if (job.status === 'cancelled') {
+        message('Generation stopped. Your current schedule is unchanged.');
+        return;
+      }
+      if (job.status !== 'done' || !job.report || !state.context.days.every(day => job.solution?.[day])) {
+        throw new Error(job.errors?.join(' ') || 'The server did not return a complete schedule. Please try again.');
+      }
+      state.schedule = normalize(job.solution);
+      state.accepted = new Set();
+      state.manual = {};
+      state.report = job.report;
+      state.optimization = state.report.stages ? clone(state.report) : (state.report.optimization || null);
+      state.revision++;
+      state.version = null;
+      state.published = false;
+      $('versionName').value = '';
+      renderVersions();
+      renderRoster();
+      setDirty();
+      renderReport(state.report);
+      $('validationMetric').textContent = 'Up to date';
+      message('Schedule generated. Review balance and warnings, then save a draft or publish.', 'success');
+      if (phoneLayout.matches) activateTab('Roster');
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      controller.abort();
+      const reason = error instanceof TypeError || error instanceof SyntaxError
+        ? 'The connection was interrupted. Please try again.' : error.message;
+      message(`Generation could not be completed. ${reason} Your current schedule is unchanged.`, 'error');
+    } finally {
+      state.generation = null;
+      state.busy = false;
+      $('solveProgress').hidden = true;
+      availabilityControls();
+    }
   }
-  function finishSolve(){clearTimeout(state.poll);state.busy=false;state.job=null;$('solveProgress').hidden=true;availabilityControls();}
-  async function stopSolve(){if(!state.job)return;const id=state.job;$('cancelSolveButton').disabled=true;try{await api(`/cancel_solve/${encodeURIComponent(id)}`,{});state.runToken++;finishSolve();message('Generation stopped. Your current schedule is unchanged.');}catch(error){$('cancelSolveButton').disabled=false;message(error.message,'error');}}
+  function stopSolve() {
+    if (!state.generation) return;
+    state.generation.abort();
+    message('Generation stopped. Your current schedule is unchanged.');
+  }
   async function save(publish=false) {
     if(!state.context||state.busy||state.saving)return;
     state.saving=true;availabilityControls();
