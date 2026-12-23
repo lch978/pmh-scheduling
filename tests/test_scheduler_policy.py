@@ -57,6 +57,14 @@ class ApprovedSchedulerPolicyTests(unittest.TestCase):
                        availability={1: [{"date": "2026-07-01", "request_type": "study_leave"}]})
         self.assertIsNone(result[day]["1A"])
 
+    def test_removed_auto_no_call_is_respected_during_generation(self):
+        day = "2026-06-30"
+        for kind in ("unavailable", "study_leave"):
+            leave = {"date": "2026-07-01", "request_type": kind, "skip_pre_leave_no_call": True}
+            result = solve([day], [surgeon(1, "1A")], availability={1: [leave]})
+            self.assertEqual(result[day]["1A"], "Surgeon 1")
+            self.assertEqual(result["__report__"]["summary"]["hard_violations"], 0)
+
     def test_fixed_assignments_override_leave_rest_eligibility_and_caps(self):
         days = ["2026-06-01", "2026-06-02"]
         fixed = {day: {"1A": 1, "4": 1} for day in days}
@@ -264,6 +272,28 @@ class ApprovedSchedulerPolicyTests(unittest.TestCase):
         fairness_stage = next(stage for stage in result["__report__"]["stages"] if "fairness" in stage["rules"])
         self.assertEqual(fairness_stage["value"], 0)
         self.assertEqual(result["__report__"]["summary"]["hard_violations"], 0)
+
+    def test_2b_plus_3_fairness_choice_changes_generation_and_report(self):
+        # G3 can match the third caller's +1 credit by giving the duty to the
+        # dual surgeon. G2B can match the unused supervisor by leaving them free.
+        day = "2026-06-01"
+        people = [surgeon(1, "2B,3"), surgeon(2, "3", manual_less_calls_credit=1), surgeon(3, "2B")]
+        settings = {"scheduling_soft_rules": [
+            {"id": "fairness", "enabled": True, "priority": 1, "weight": 1, "threshold": 0}]}
+        for pool, chosen in (("G3", "Surgeon 1"), ("G2B", "Surgeon 2")):
+            result = solve([day], people, config={**settings, "l2g4_balance_group": pool})
+            self.assertEqual(result[day]["3"], chosen)
+            groups = result["__report__"]["cohorts"]
+            self.assertEqual([group["id"] for group in groups if any(m["id"] == 1 for m in group["members"])],
+                             [pool])
+            self.assertEqual(result["__report__"]["fairness_target_status"], "met")
+
+    def test_2b_plus_3_balance_choice_preserves_group_and_role_caps(self):
+        days = ["2026-06-01", "2026-06-04"]
+        for caps, expected in (({"2": 0, "3": 1}, 1), ({"l2g4_max_3": 0}, 0)):
+            result = solve(days, [surgeon(1, "2B,3")], config={"l2g4_balance_group": "G2B"}, caps=caps)
+            self.assertEqual(sum(result[day]["3"] is not None for day in days), expected)
+            self.assertEqual(result["__report__"]["summary"]["hard_violations"], 0)
 
     def test_split_fairness_preserves_group2_cap_for_both_pools(self):
         days = ["2026-06-01", "2026-06-04", "2026-06-08", "2026-06-11"]

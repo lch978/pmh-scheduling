@@ -6,6 +6,7 @@
   .cmc-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
   .cmc-row label { font-weight: 600; flex: 1; min-width: 240px; }
   .cmc-row input { width: 120px; }
+  .cmc-row select { width: 160px; }
   .cmc-hint { font-size: 13px; color: var(--color-text-muted); margin: -6px 0 16px; }
   .cmc-section-title { font-size: 1.05rem; margin: 24px 0 8px; }
   .cmc-section-intro { margin: 0 0 12px; }
@@ -49,6 +50,14 @@
         Applies to surgeons in Level-2 subgroup 4 (2B and 3, no 2A).
         Caps are enforced per month on level-2B and level-3 assignments.
       </p>
+      <div class="cmc-row">
+        <label for="l2g4_balance_group">Balance 2B + 3 surgeons with</label>
+        <select class="form-control" name="l2g4_balance_group" id="l2g4_balance_group" aria-describedby="l2g4_balance_help">
+          <option value="G3"{% if balance_group == 'G3' %} selected{% endif %}>3 surgeons</option>
+          <option value="G2B"{% if balance_group == 'G2B' %} selected{% endif %}>2B surgeons</option>
+        </select>
+      </div>
+      <p class="cmc-hint" id="l2g4_balance_help">Both 2B and 3 calls count in the chosen group for monthly and weekend or holiday balance. Eligibility and maximum calls stay the same. Surgeons who also cover 4 stay in G4.</p>
       <div class="cmc-row">
         <label for="l2g4_max_2b">Max level-2B calls per month:</label>
         <input class="form-control" type="number" name="l2g4_max_2b" id="l2g4_max_2b"

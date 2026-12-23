@@ -563,6 +563,10 @@ def create_app(*, initialize_db=False):
     @admin_required
     def config_max_calls():
         if request.method == 'POST':
+            balance_group = request.form.get("l2g4_balance_group")
+            if balance_group is not None and balance_group not in ("G2B", "G3"):
+                flash("Choose either 2B or 3 for the 2B+3 balance group.", "error")
+                return redirect(url_for('config_max_calls'))
             try:
                 urology_min_val = int(request.form.get("urology_min", 2))
             except Exception:
@@ -603,7 +607,7 @@ def create_app(*, initialize_db=False):
                 "urology_min": urology_min_val,
                 "urology_max": urology_max_val,
             }
-            update_max_calls_config(new_config)
+            update_max_calls_config(new_config, balance_group=balance_group)
             flash("Maximum calls configuration updated successfully!")
             return redirect(url_for('config_max_calls'))
         config = get_max_calls_config()
@@ -630,6 +634,7 @@ def create_app(*, initialize_db=False):
         return render_template(
             'config_max_calls.html',
             config=config,
+            balance_group=get_global_config()["l2g4_balance_group"],
             level34_surgeons=level34_surgeons,
             l2g4_surgeons=l2g4_surgeons,
         )
@@ -1092,16 +1097,19 @@ def create_app(*, initialize_db=False):
     @app.route('/export_requests', methods=['POST'])
     @admin_required
     def export_requests():
+        from datetime import date
+
         try:
             year = int(request.form.get("year"))
             month = int(request.form.get("month"))
-        except (TypeError, ValueError):
+            date(year, month, 1)
+        except (TypeError, ValueError, OverflowError):
             flash("Invalid year or month provided.", category="error")
-            return redirect(url_for('new_schedule'))
+            return redirect(url_for('availability'))
 
         import calendar as _cal
-        from datetime import date
         from openpyxl import Workbook
+        from openpyxl.comments import Comment
         from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
 
         num_days = _cal.monthrange(year, month)[1]
@@ -1124,30 +1132,20 @@ def create_app(*, initialize_db=False):
             levels = parse_call_levels(call_levels or "")
             return ",".join(sorted(levels, key=lambda l: level_rank.get(l, 99))) if levels else ""
 
-        def get_primary_level(call_levels):
-            levels = parse_call_levels(call_levels or "")
-            if not levels:
-                return "Other"
-            best = min(levels, key=lambda l: level_rank.get(l, 99))
-            return best
-
-        start_date = date(year, month, 1)
-        next_date = date(year + (1 if month == 12 else 0), 1 if month == 12 else month + 1, 1)
-        db = get_db()
-        stmt = text(
-            """
-            SELECT surgeon_id, request_type, date
-            FROM surgeon_availability
-            WHERE date >= :start_date AND date < :next_date
-            """
-        )
-        req_rows = db.execute(stmt, {"start_date": start_date.isoformat(), "next_date": next_date.isoformat()}).mappings().all()
-
+        # Use the calendar's effective requests, including no-calls from next
+        # month's leave. Leave takes precedence on overlapping days.
+        priority = {"no_call": 1, "study_leave": 2, "unavailable": 3}
+        day_numbers = {day.isoformat(): day.day for day in days}
         marks = {}
-        for r in req_rows:
-            rtype = r['request_type']
-            if rtype in ('unavailable', 'no_call', 'study_leave'):
-                marks[(r['surgeon_id'], r['date'].day)] = rtype
+        for sid, requests in get_availability_requests().items():
+            for item in requests:
+                day = day_numbers.get(item["date"])
+                kind = item["request_type"]
+                if day is None or kind not in priority:
+                    continue
+                previous = marks.get((sid, day))
+                if not previous or priority[kind] > priority[previous["request_type"]]:
+                    marks[sid, day] = item
 
         # Shared styles
         dark_red = PatternFill(start_color="8B0000", end_color="8B0000", fill_type="solid")
@@ -1189,10 +1187,11 @@ def create_app(*, initialize_db=False):
                             c.fill = base_fill
 
         def _fill_marks(ws, surgeon_id_to_row):
-            for (sid, d), rtype in marks.items():
+            for (sid, d), item in marks.items():
                 row = surgeon_id_to_row.get(sid)
                 if not row:
                     continue
+                rtype = item["request_type"]
                 cell = ws.cell(row=row, column=2 + d)
                 if rtype == 'unavailable':
                     cell.value = 'U'
@@ -1201,6 +1200,8 @@ def create_app(*, initialize_db=False):
                 elif rtype == 'no_call':
                     cell.value = 'N'
                     cell.fill = orange_fill
+                    if item.get('automatic'):
+                        cell.comment = Comment(f"Automatic no call before leave on {item['source_date']}.", "Call List")
                 elif rtype == 'study_leave':
                     cell.value = 'SL'
                     cell.fill = green_fill
@@ -1542,11 +1543,7 @@ def create_app(*, initialize_db=False):
     def delete_surgeon(surgeon_id):
         db = get_db()
         with db.begin():
-        # First, clean up any related availability records:
-            db.execute(
-                text("DELETE FROM surgeon_availability WHERE surgeon_id = :sid"),
-                {"sid": surgeon_id}
-            )
+            delete_availability_requests(db, surgeon_id)
             # Then delete the surgeon:
             db.execute(
                 text("DELETE FROM surgeons WHERE id = :sid"),

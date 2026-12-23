@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 import helper as h
-from scheduling_rules import derive_no_call_requests
+from scheduling_rules import LEAVE_TYPES
 
 
 REQUEST_LABELS = {
@@ -81,14 +81,18 @@ def _json_list(value, empty_message):
     return items
 
 
+def _lock_surgeon(connection, sid):
+    # Serialise changes to leave and its automatic no-call for the same surgeon.
+    lock = " FOR UPDATE" if connection.dialect.name == "postgresql" else ""
+    present = connection.execute(text("SELECT id FROM surgeons WHERE id=:sid" + lock),
+                                 {"sid": sid}).scalar_one_or_none()
+    if present is None:
+        raise ValueError("Choose a current surgeon.")
+
+
 def _save_days(sid, request_type, dates):
     with h.ENGINE.begin() as connection:
-        # Serialise writes for the same surgeon on PostgreSQL without a migration.
-        lock = " FOR UPDATE" if connection.dialect.name == "postgresql" else ""
-        present = connection.execute(text("SELECT id FROM surgeons WHERE id=:sid" + lock),
-                                     {"sid": sid}).scalar_one_or_none()
-        if present is None:
-            raise ValueError("Choose a current surgeon.")
+        _lock_surgeon(connection, sid)
         connection.execute(text(
             "INSERT INTO surgeon_availability (surgeon_id, request_type, date) "
             "SELECT :sid, :kind, :day WHERE NOT EXISTS ("
@@ -100,20 +104,11 @@ def _save_days(sid, request_type, dates):
 def _saved_requests(sid):
     if sid is None:
         return {}, []
-    rows = h.get_db().execute(text(
-        "SELECT date, request_type FROM surgeon_availability "
-        "WHERE surgeon_id=:sid ORDER BY date"
-    ), {"sid": sid}).mappings().all()
     grouped = defaultdict(set)
-    originals = []
-    for row in rows:
-        if row["date"] is None or row["request_type"] not in REQUEST_LABELS:
-            continue
-        grouped[row["request_type"]].add(row["date"])
-        originals.append(dict(row))
-    events = {kind: h.group_dates(days) for kind, days in grouped.items()}
     automatic = []
-    for item in derive_no_call_requests({sid: originals})[sid]:
+    for item in h.get_availability_requests(surgeon_id=sid).get(sid, []):
+        if not item.get("automatic") and item["request_type"] in REQUEST_LABELS:
+            grouped[item["request_type"]].add(item["date"])
         for source in item.get("sources", item.get("derived_sources", [])):
             automatic.append({
                 "date": item["date"],
@@ -121,7 +116,7 @@ def _saved_requests(sid):
                 "source_type": source["request_type"],
                 "also_explicit": not bool(item.get("automatic")),
             })
-    return events, automatic
+    return {kind: h.group_dates(days) for kind, days in grouped.items()}, automatic
 
 
 def _surgeon_teams(surgeons):
@@ -236,19 +231,26 @@ def register_request_calendar(app, is_admin_authenticated):
         try:
             if sid is None:
                 raise ValueError("Choose a surgeon.")
-            ranges = []
+            ranges, automatic = [], []
             for item in _json_list(values.get("delete_requests"), "Select a saved request to remove."):
-                if not isinstance(item, dict) or item.get("reqType") not in REQUEST_LABELS:
+                if not isinstance(item, dict) or not isinstance(item.get("reqType"), str):
                     raise ValueError("Choose a saved request type.")
                 start, end = _iso_date(item.get("start")), _iso_date(item.get("end"))
-                if end < start:
-                    raise ValueError("Choose a valid request range.")
-                ranges.append({"sid": sid, "kind": item["reqType"], "start": start, "end": end})
+                if item["reqType"] == "automatic":
+                    source = item.get("sourceType")
+                    if (not isinstance(source, str) or source not in LEAVE_TYPES
+                            or start != end or start == dt.date.max):
+                        raise ValueError("Choose a single automatic no-call day before leave.")
+                    automatic.append((start + dt.timedelta(days=1), source))
+                elif item["reqType"] in REQUEST_LABELS and end >= start:
+                    ranges.append({"kind": item["reqType"], "start": start, "end": end})
+                else:
+                    raise ValueError("Choose a valid request type and range.")
             with h.ENGINE.begin() as connection:
-                removed = sum(connection.execute(text(
-                    "DELETE FROM surgeon_availability WHERE surgeon_id=:sid "
-                    "AND request_type=:kind AND date BETWEEN :start AND :end"
-                ), item).rowcount for item in ranges)
+                _lock_surgeon(connection, sid)
+                removed = sum(h.delete_availability_requests(connection, sid, **item) for item in ranges)
+                removed += sum(h.remove_automatic_no_call(connection, sid, day, source)
+                               for day, source in automatic)
             if removed:
                 flash("Selected requests removed.", "success")
             else:

@@ -95,6 +95,14 @@
             {% endfor %}
           </select>
         </label>
+        {% if is_admin_logged_in() %}
+        <form id="rqExportForm" method="post" action="{{ url_for('export_requests') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="year" value="{{ year }}">
+          <input type="hidden" name="month" value="{{ month }}">
+          <button class="btn btn-ghost btn-sm" type="submit">Download request matrix (Excel)</button>
+        </form>
+        {% endif %}
       </header>
       <p class="rq-calendar-hint">Select days or enter a date range. Tap an availability count to see who is available.</p>
       <div class="rq-weekdays" aria-hidden="true">{% for day in ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'] %}<span>{{ day }}</span>{% endfor %}</div>
@@ -139,6 +147,7 @@
         <input type="hidden" name="month" value="{{ month }}">
         <input type="hidden" name="cohort" value="{{ calendar_state.cohort }}">
         <input type="hidden" name="delete_requests" id="rqDeleteRequests">
+        <p class="rq-note" id="rqAutoHelp" hidden>Remove just the auto no call to keep the leave. Separate no-call requests stay in place.</p>
         <ul class="rq-saved-list" id="rqSavedList"></ul>
         <button class="btn btn-ghost btn-sm" id="rqRemove" type="submit" disabled>Remove selected</button>
       </form>

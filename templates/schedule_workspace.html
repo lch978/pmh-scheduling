@@ -64,7 +64,12 @@
         </header>
         <table class="sw-roster-table" id="rosterTable"><caption class="sw-visually-hidden">Assign surgeons by date and duty. Lock a cell to preserve it during generation.</caption><thead></thead><tbody></tbody></table><div id="rosterEmpty" class="sw-empty">Loading the month…</div>
       </div>
-      <footer class="sw-roster-footer"><span><i class="sw-key sw-key-weekend"></i> Weekend / public holiday</span><span><i class="sw-key sw-key-empty"></i> Required vacancy</span><span><i class="sw-key sw-key-fixed"></i> Fixed for generation</span><span><i class="sw-key sw-key-hard"></i> Mandatory-rule violation</span><span><i class="sw-key sw-key-accepted"></i> Accepted exception</span><span id="saveStatus">No changes saved yet</span><span id="desktopExportHost"><button type="button" id="exportExcelButton" class="btn btn-ghost btn-sm" disabled>Export Excel</button></span></footer>
+      <footer class="sw-roster-footer"><span><i class="sw-key sw-key-weekend"></i> Weekend / public holiday</span><span><i class="sw-key sw-key-empty"></i> Required vacancy</span><span><i class="sw-key sw-key-fixed"></i> Fixed for generation</span><span><i class="sw-key sw-key-hard"></i> Mandatory-rule violation</span><span><i class="sw-key sw-key-accepted"></i> Accepted exception</span><span id="saveStatus">No changes saved yet</span>
+        <span id="desktopExportHost">
+          <button type="button" id="exportExcelButton" data-url="{{ url_for('export_schedule') }}" class="btn btn-ghost btn-sm" disabled>Schedule (Excel)</button>
+          <button type="button" id="exportRequestsButton" data-url="{{ url_for('export_requests') }}" class="btn btn-ghost btn-sm" disabled>Request matrix (Excel)</button>
+        </span>
+      </footer>
     </section>
     <aside class="sw-inspector sw-panel" id="workspaceInspector" aria-label="Live schedule review">
       <div id="desktopTabsHost"><div class="sw-tabs" id="workspaceTabs" role="tablist" aria-label="Review schedule"><button type="button" class="sw-phone-only" role="tab" id="tabRoster" aria-selected="false" aria-controls="panelRoster" tabindex="-1" data-tab="Roster">Roster</button><button type="button" role="tab" id="tabBalance" aria-selected="true" aria-controls="panelBalance" data-tab="Balance">Balance</button><button type="button" role="tab" id="tabConstraints" aria-selected="false" aria-controls="panelConstraints" tabindex="-1" data-tab="Constraints"><span class="sw-desktop-only">Constraints</span><span class="sw-phone-only">Rules</span></button><button type="button" role="tab" id="tabWarnings" aria-selected="false" aria-controls="panelWarnings" tabindex="-1" data-tab="Warnings">Warnings <span id="warningsTabCount" class="sw-tab-count">0</span></button></div></div>

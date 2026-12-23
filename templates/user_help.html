@@ -69,13 +69,15 @@
     </ol>
 
     <p>The day before an unavailable or study-leave date automatically receives a no-call request,
-      including across month boundaries. Automatic entries are labelled on the calendar.
-      Change the source leave to update them; a separate no-call request is retained.</p>
+      including across month boundaries. Automatic entries are labelled on the calendar.</p>
 
     <h2>Remove a saved request</h2>
     <p>Choose a surgeon and month, then open <strong>My requests</strong>. On a phone, use the tab above the calendar. Tick the saved ranges to remove and confirm with <strong>Remove selected</strong>.</p>
+    <p>To keep the leave, tick only <strong>Auto no call</strong> for the day before it. Any manual no-call request on that date stays in place. If you delete the leave and submit it again, the automatic no-call returns.</p>
 
     {% if session.get('is_admin_logged_in') %}
+    <h2>Download the request matrix</h2>
+    <p>Choose a month in <strong>Requests &amp; availability</strong> and click <strong>Download request matrix (Excel)</strong>. You can also download it from the scheduling workspace. The workbook shows all surgeons by team, level and name. U means unavailable, SL means study leave and N means no call. Automatic no-calls have a cell note.</p>
     <h2>Create, edit and publish (administrators)</h2>
     <ol>
       <li>Open <a href="{{ url_for('schedule_workspace') }}">Scheduling Workspace</a>, choose a month and open a saved version or start a new schedule.</li>
@@ -86,7 +88,7 @@
     </ol>
     <p>On a phone, tap a date in <strong>Month overview</strong> to see its seven duties. Collapse the overview for more room and use the day arrows to move between dates. Open <strong>Setup</strong> for previous-month checks, generation settings and Excel export. <strong>Save draft</strong> and <strong>Review &amp; publish</strong> are at the bottom.</p>
     <p>In surgeon menus, use arrow keys, Home/End or type the start of a name, then press Enter to select. Use Escape to dismiss the menu, or tap Close on a phone. Tab or clicking outside also dismisses the desktop menu. The previous-month editor uses the same menus.</p>
-    <p>G2 balance is split into G2A (2A-only surgeons) and G2B (2B surgeons, including those qualified for both 2A and 2B). Each group is balanced separately using total call days and existing credits. The 2B+3 subgroup remains in G3.</p>
+    <p>G2 balance is split into G2A (2A-only surgeons) and G2B (2B surgeons, including those qualified for both 2A and 2B). Each group is balanced separately using total call days and existing credits. In <a href="{{ url_for('config_max_calls') }}">Configure Max Calls</a>, choose G3 (default) or G2B for the 2B+3 subgroup. This changes monthly and weekend or holiday balance while keeping the same call limits and eligibility.</p>
     <p>Manual edits and preassignments can override scheduling rules. Exceptions remain reviewable and do not block administrator publication. Empty required duties and unmet minimum targets are reported.</p>
     <p><a href="{{ url_for('scheduling_priorities') }}">Scheduling Priorities</a> gathers all soft preferences in one page. Advanced controls change their order and weights; weights compare rules within the same priority.</p>
     <h2>Review and accept exceptions</h2>

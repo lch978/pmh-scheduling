@@ -68,7 +68,7 @@
     const dates = new Set();
     if (state.type === 'no_call') return dates;
     for (const day of state.dates) {
-      if (day === '0001-01-01') continue;
+      if (day === '0001-01-01' || savedOn(day).some(range => range.kind === state.type)) continue;
       const before = relativeDay(day, -1);
       if (!state.dates.has(before) && !automatic.has(before) &&
           !savedOn(before).some(range => range.kind !== 'no_call')) dates.add(before);
@@ -234,8 +234,16 @@
   function updateSavedList() {
     const first = `${state.month}-01`;
     const end = `${moveMonth(state.month, 1)}-01`;
-    const ranges = saved.filter(range => range.end >= first && range.start < end)
-      .sort((a, b) => a.start.localeCompare(b.start) || a.kind.localeCompare(b.kind));
+    const ranges = saved.filter(range => range.end >= first && range.start < end);
+    // Include a month-end no-call in both months so it can be removed beside its leave.
+    for (const entry of initial.automatic) {
+      if (entry.source_date < first || entry.date >= end) continue;
+      if (savedOn(entry.date).some(range => range.kind !== 'no_call')) continue;
+      ranges.push({kind: 'automatic', start: entry.date, end: entry.date,
+                   sourceType: entry.source_type, sourceDate: entry.source_date});
+    }
+    ranges.sort((a, b) => a.start.localeCompare(b.start) || a.kind.localeCompare(b.kind));
+    $('rqAutoHelp').hidden = !ranges.some(range => range.kind === 'automatic');
     $('rqSavedMonth').textContent = monthFormat.format(monthDate(state.month));
     $('rqDeleteForm').hidden = !ranges.length;
     $('rqSavedEmpty').hidden = !!ranges.length;
@@ -245,13 +253,22 @@
       const label = document.createElement('label');
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
-      checkbox.value = JSON.stringify({reqType: range.kind, start: range.start, end: range.end});
+      checkbox.value = JSON.stringify({reqType: range.kind, start: range.start, end: range.end,
+                                       sourceType: range.sourceType});
       const date = document.createElement('span');
       date.textContent = rangeLabel(range.start, range.end);
       const kind = document.createElement('span');
-      kind.className = `rq-saved-kind rq-${range.kind}`;
-      kind.textContent = labels[range.kind];
+      const auto = range.kind === 'automatic';
+      kind.className = `rq-saved-kind rq-${auto ? 'no_call rq-automatic' : range.kind}`;
+      kind.textContent = auto ? 'Auto no call' : labels[range.kind];
       label.append(checkbox, date, kind);
+      if (auto) {
+        const note = document.createElement('span');
+        note.className = 'rq-note';
+        const leave = range.sourceType === 'study_leave' ? 'study leave' : 'unavailability';
+        note.textContent = `Before ${leave} on ${dayLabel(range.sourceDate)}`;
+        label.append(note);
+      }
       item.append(label);
       return item;
     }));
@@ -259,8 +276,9 @@
 
   function syncView() {
     const [year, month] = state.month.split('-').map(Number);
-    for (const id of ['rqRequestForm', 'rqDeleteForm', 'rqSurgeonForm']) {
+    for (const id of ['rqRequestForm', 'rqDeleteForm', 'rqSurgeonForm', 'rqExportForm']) {
       const form = $(id);
+      if (!form) continue;
       form.elements.year.value = year;
       form.elements.month.value = month;
       if (form.elements.cohort) form.elements.cohort.value = state.cohort;

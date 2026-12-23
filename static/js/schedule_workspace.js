@@ -79,7 +79,7 @@
   function setDirty(dirty=true) { state.dirty=dirty; $('scheduleStatus').textContent=dirty?'Unsaved':state.published?'Published':state.version?'Draft':'New'; $('scheduleStatus').className=`sw-chip ${dirty?'warn':state.published?'good':''}`; $('saveStatus').textContent=dirty?'Unsaved changes':state.version?`${state.published?'Published':'Saved'} version ${state.version}`:'New schedule'; }
   function availabilityControls() {
     const disabled=!state.context||state.busy||state.saving;
-    ['generateButton','saveDraftButton','publishButton','versionSelect','savePriorButton','clearLocksButton','saveCreditsButton','exportExcelButton'].forEach(id=>{$(id).disabled=disabled;});
+    ['generateButton','saveDraftButton','publishButton','versionSelect','savePriorButton','clearLocksButton','saveCreditsButton','exportExcelButton','exportRequestsButton'].forEach(id=>{$(id).disabled=disabled;});
     const chooseMonth = !state.busy && !state.saving && (state.context || root.classList.contains('sw-month-error'));
     $('scheduleMonth').disabled = !chooseMonth;
     $('loadMonthButton').disabled = !chooseMonth;
@@ -247,7 +247,7 @@
   function renderConstraints() {
     const c=state.context.config||{},caps=state.context.max_calls||state.context.max_calls_config||{};
     const rules=state.context.soft_rules||[];
-    $('constraintsList').innerHTML=`<div class="sw-rule"><div class="sw-rule-title">Mandatory automatic rules <span class="sw-chip">Always checked</span></div><ul class="sw-rule-list"><li>Eligibility and supervision; one call per calendar day with the agreed combined duties.</li><li>Daily: 1A, 1B, 2A, 3 and 4. Urology is required on weekends / holidays and optional on weekdays.</li><li>Supervised 2A requires 2B; independent 2A has no 2B.</li><li>At least 3 calendar days between calls.</li><li>Unavailable and study leave are blocked.</li><li>No-call requests: <strong>${String(c.no_call_hard??'1')==='1'?'hard blocks':'soft preferences'}</strong>, including derived requests.</li><li>2B+3 and 3+4 subgroup pairing restrictions.</li><li>NLTH: today and tomorrow must both be weekends / holidays.</li></ul></div><div class="sw-rule"><div class="sw-rule-title">Monthly maximums <a href="/config_max_calls">Edit</a></div><p>Group 1: ${esc(caps['1']??'—')} · Group 2: ${esc(caps['2']??'—')}<br>Group 3: ${esc(caps['3']??10)} · Group 4: ${esc(caps['4']??10)}<br>Weekend / holiday: ${esc(c.max_weekend_calls??3)}<br>Urology-only: ${esc(caps.urology_max??'—')}<br>2A-only → 1A: ${esc(caps.l2g1_1a??4)} per surgeon / ${esc(caps.l2g1_1a_total??8)} total</p><details class="sw-details"><summary>Role limits &amp; minimum targets</summary><p>2B+3 subgroup: ${esc(caps.l2g4_max_2b??1)} at 2B / ${esc(caps.l2g4_max_3??10)} at 3.<br>3+4 subgroup: ${esc(caps.level34_max_3??caps['3']??10)} at 3 / ${esc(caps.level34_max_4??caps['4']??10)} at 4.</p><p>Minimum targets: Urology-only ${esc(caps.urology_min??2)}; NLTH ${esc(c.min_calls_nlth??3)}. Shortfalls are reported.</p></details></div><div class="sw-rule"><div class="sw-rule-title">Fairness &amp; credits <span class="sw-chip">Current month</span></div><p>Target range ≤ ${esc(c.fairness_hard_cap_range??1)} adjusted call. One credit per ${esc(c.unavail_credit_days??7)} leave days. NLTH is excluded from cohort comparisons. G2A balances 2A-only surgeons; G2B balances 2B surgeons, including those qualified for both 2A and 2B.</p></div><div class="sw-divider"></div>${rules.slice().sort((a,b)=>Number(a.priority)-Number(b.priority)).map(r=>`<div class="sw-rule"><div class="sw-rule-title">${esc(r.label||r.id)} <span class="sw-chip">${r.enabled===false?'Off':`Priority ${esc(r.priority)}`}</span></div><p>${esc(r.description||'')}${r.enabled!==false?` · Weight ${esc(r.weight)}`:''}</p></div>`).join('')}`;
+    $('constraintsList').innerHTML=`<div class="sw-rule"><div class="sw-rule-title">Mandatory automatic rules <span class="sw-chip">Always checked</span></div><ul class="sw-rule-list"><li>Eligibility and supervision; one call per calendar day with the agreed combined duties.</li><li>Daily: 1A, 1B, 2A, 3 and 4. Urology is required on weekends / holidays and optional on weekdays.</li><li>Supervised 2A requires 2B; independent 2A has no 2B.</li><li>At least 3 calendar days between calls.</li><li>Unavailable and study leave are blocked.</li><li>No-call requests: <strong>${String(c.no_call_hard??'1')==='1'?'hard blocks':'soft preferences'}</strong>, including derived requests.</li><li>2B+3 and 3+4 subgroup pairing restrictions.</li><li>NLTH: today and tomorrow must both be weekends / holidays.</li></ul></div><div class="sw-rule"><div class="sw-rule-title">Monthly maximums <a href="/config_max_calls">Edit</a></div><p>Group 1: ${esc(caps['1']??'—')} · Group 2: ${esc(caps['2']??'—')}<br>Group 3: ${esc(caps['3']??10)} · Group 4: ${esc(caps['4']??10)}<br>Weekend / holiday: ${esc(c.max_weekend_calls??3)}<br>Urology-only: ${esc(caps.urology_max??'—')}<br>2A-only → 1A: ${esc(caps.l2g1_1a??4)} per surgeon / ${esc(caps.l2g1_1a_total??8)} total</p><details class="sw-details"><summary>Role limits &amp; minimum targets</summary><p>2B+3 subgroup: ${esc(caps.l2g4_max_2b??1)} at 2B / ${esc(caps.l2g4_max_3??10)} at 3.<br>3+4 subgroup: ${esc(caps.level34_max_3??caps['3']??10)} at 3 / ${esc(caps.level34_max_4??caps['4']??10)} at 4.</p><p>Minimum targets: Urology-only ${esc(caps.urology_min??2)}; NLTH ${esc(c.min_calls_nlth??3)}. Shortfalls are reported.</p></details></div><div class="sw-rule"><div class="sw-rule-title">Fairness &amp; credits <span class="sw-chip">Current month</span></div><p>Target range ≤ ${esc(c.fairness_hard_cap_range??1)} adjusted call. One credit per ${esc(c.unavail_credit_days??7)} leave days. NLTH is excluded from cohort comparisons. G2A balances 2A-only surgeons. G2B includes 2A+2B surgeons. The 2B+3 subgroup balances in <strong>${c.l2g4_balance_group==='G2B'?'G2B':'G3'}</strong>.</p></div><div class="sw-divider"></div>${rules.slice().sort((a,b)=>Number(a.priority)-Number(b.priority)).map(r=>`<div class="sw-rule"><div class="sw-rule-title">${esc(r.label||r.id)} <span class="sw-chip">${r.enabled===false?'Off':`Priority ${esc(r.priority)}`}</span></div><p>${esc(r.description||'')}${r.enabled!==false?` · Weight ${esc(r.weight)}`:''}</p></div>`).join('')}`;
   }
   function renderBalance(cohorts) {
     $('fairnessMetric').textContent=cohorts.length?`${cohorts.filter(g=>g.within_target??Number(g.range)<=Number(g.target??1)).length} / ${cohorts.length}`:'—';
@@ -381,6 +381,7 @@
       ['workspaceTabs', 'phoneTabsHost', 'desktopTabsHost'],
       ['surgeonFilterField', 'phoneFilterHost', 'desktopFilterHost'],
       ['exportExcelButton', 'phoneExportHost', 'desktopExportHost'],
+      ['exportRequestsButton', 'phoneExportHost', 'desktopExportHost'],
     ];
     for (const [id, phoneHost, desktopHost] of slots) {
       const target = $(phone ? phoneHost : desktopHost);
@@ -505,13 +506,52 @@
     try{await api('/save_surgeon_call_credits',{credits});if(token!==state.contextToken)return;for(const s of state.context.surgeons||[])s.manual_call_credit=credits[s.id]?.call_credit??s.manual_call_credit;state.optimization=null;state.revision++;await validate();message('Shared manual adjustments saved and balance updated.','success');}
     catch(error){if(token===state.contextToken)message(error.message,'error');}finally{if(token===state.contextToken){state.saving=false;availabilityControls();}}
   }
-  async function exportExcel(){
-    if(!state.context||state.busy||state.saving)return;
-    const period=monthParts(),schedule={};
-    for(const [day,row] of Object.entries(state.schedule)){schedule[day]={};for(const level of levels){const value=row[level];schedule[day][level]=value==null?null:(surgeon(value)?.name??value);}}
-    const form=new FormData();form.set('year',String(period.year));form.set('month',String(period.month));form.set('schedule_json',JSON.stringify(schedule));form.set('csrf_token',csrf);
-    $('exportExcelButton').disabled=true;
-    try{const response=await fetch('/export_schedule',{method:'POST',credentials:'same-origin',headers:{'X-CSRFToken':csrf},body:form});const type=response.headers.get('content-type')||'';if(!response.ok||response.redirected||type.includes('text/html')||type.includes('application/json'))throw new Error('The Excel file could not be created. Check your administrator session and try again.');const blob=await response.blob();if(!blob.size)throw new Error('The server returned an empty export.');const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`call-list-${period.year}-${String(period.month).padStart(2,'0')}.xlsx`;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);message('Excel export downloaded.','success');}catch(error){message(error.message,'error');}finally{availabilityControls();}
+  async function exportExcel(event) {
+    if (!state.context || state.busy || state.saving) return;
+    const button = event.currentTarget;
+    const matrix = button === $('exportRequestsButton');
+    const {year, month} = monthParts();
+    const form = new FormData();
+    form.set('year', String(year));
+    form.set('month', String(month));
+    form.set('csrf_token', csrf);
+    if (!matrix) {
+      const schedule = {};
+      for (const [day, row] of Object.entries(state.schedule)) {
+        schedule[day] = {};
+        for (const level of levels) {
+          const value = row[level];
+          schedule[day][level] = value == null ? null : (surgeon(value)?.name ?? value);
+        }
+      }
+      form.set('schedule_json', JSON.stringify(schedule));
+    }
+    button.disabled = true;
+    try {
+      const response = await fetch(button.dataset.url, {
+        method: 'POST', credentials: 'same-origin', headers: {'X-CSRFToken': csrf}, body: form,
+      });
+      const type = response.headers.get('content-type') || '';
+      if (!response.ok || response.redirected || type.includes('text/html') || type.includes('application/json')) {
+        throw new Error('The Excel file could not be created. Check your administrator session and try again.');
+      }
+      const blob = await response.blob();
+      if (!blob.size) throw new Error('The server returned an empty export.');
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const mm = String(month).padStart(2, '0');
+      link.href = url;
+      link.download = matrix ? `requests_matrix_${year}_${mm}.xlsx` : `call-list-${year}-${mm}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      message('Excel export downloaded.', 'success');
+    } catch (error) {
+      message(error.message, 'error');
+    } finally {
+      availabilityControls();
+    }
   }
   $('rosterTable').addEventListener('change',event=>{const el=event.target.closest('select[data-day]');if(!el)return;const {day,level}=el.dataset,value=el.value?Number(el.value):null;invalidateCellAcceptance(day,level);(state.schedule[day]??={})[level]=value;(state.manual[day]??={})[level]=value??-1;if(Object.hasOwn(state.locks[day]||{},level))state.locks[day][level]=value??-1;changed();renderRoster();});
   $('rosterTable').addEventListener('click', event => {
@@ -557,6 +597,7 @@
   });
   $('dismissWorkspaceMessage').addEventListener('click', () => message(''));
   $('surgeonFilter').addEventListener('change',highlight);$('loadMonthButton').addEventListener('click',loadMonth);$('versionSelect').addEventListener('change',event=>loadVersion(event.target.value));$('generateButton').addEventListener('click',generate);$('cancelSolveButton').addEventListener('click',stopSolve);$('saveDraftButton').addEventListener('click',()=>save(false));$('publishButton').addEventListener('click',()=>save(true));$('savePriorButton').addEventListener('click',savePrior);$('saveCreditsButton').addEventListener('click',saveCredits);$('warningFilter').addEventListener('change',renderWarnings);$('exportExcelButton').addEventListener('click',exportExcel);
+  $('exportRequestsButton').addEventListener('click',exportExcel);
   for (const tab of $('workspaceTabs').querySelectorAll('[role=tab]')) {
     tab.addEventListener('click', () => activateTab(tab.dataset.tab));
     tab.addEventListener('keydown', event => {

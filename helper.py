@@ -691,10 +691,16 @@ def update_team_day_prefs(new_prefs):
 # Global Config for No Call Request Handling
 #############################################
 
+# Keep an override against the original leave row. Re-entering deleted leave
+# creates a new row and therefore a new automatic no-call.
+AUTO_NO_CALL_REMOVED = "auto-no-call-removed:"
+
+
 def get_raw_global_config():
     """Read stored values without applying policy defaults or writing to the database."""
     db = get_db()
-    result = db.execute(text("SELECT key, value FROM global_config"))
+    result = db.execute(text("SELECT key, value FROM global_config WHERE key NOT LIKE :removed"),
+                        {"removed": AUTO_NO_CALL_REMOVED + "%"})
     rows = result.fetchall()
     return {row._mapping['key']: row._mapping['value'] for row in rows}
 
@@ -842,7 +848,7 @@ def get_max_calls_config():
     rows = result.fetchall()
     return {row._mapping['level_group']: row._mapping['max_calls'] for row in rows}
 
-def update_max_calls_config(new_config):
+def update_max_calls_config(new_config, *, balance_group=None):
     db = get_db()
     upsert_stmt = text(
         """
@@ -854,26 +860,60 @@ def update_max_calls_config(new_config):
     with db.begin():
         for group, max_val in new_config.items():
             db.execute(upsert_stmt, {"group": group, "max_val": max_val})
+        if balance_group is not None:
+            update_global_config({"l2g4_balance_group": balance_group})
 
-def get_availability_requests(include_derived=True):
+def remove_automatic_no_call(db, surgeon_id, source_date, source_type):
+    """Only an existing leave request can have its own automatic day removed."""
+    return db.execute(text(
+        "INSERT INTO global_config (key, value) "
+        "SELECT :prefix || CAST(id AS TEXT), '1' FROM surgeon_availability "
+        "WHERE surgeon_id=:sid AND date=:day AND request_type=:kind "
+        "ON CONFLICT (key) DO NOTHING"
+    ), {"prefix": AUTO_NO_CALL_REMOVED, "sid": surgeon_id, "day": source_date,
+        "kind": source_type}).rowcount
+
+
+def delete_availability_requests(db, surgeon_id, *, kind=None, start=None, end=None):
+    """Delete a request range or all of a departing surgeon's requests and overrides."""
+    where = "surgeon_id=:sid"
+    params = {"sid": surgeon_id}
+    if kind is not None:
+        where += " AND request_type=:kind AND date BETWEEN :start AND :end"
+        params.update(kind=kind, start=start, end=end)
+    db.execute(text(
+        "DELETE FROM global_config WHERE key IN ("
+        "SELECT :prefix || CAST(id AS TEXT) FROM surgeon_availability WHERE " + where + ")"
+    ), {**params, "prefix": AUTO_NO_CALL_REMOVED})
+    return db.execute(text("DELETE FROM surgeon_availability WHERE " + where), params).rowcount
+
+
+def get_availability_requests(include_derived=True, *, surgeon_id=None):
     """Read explicit requests and derive preceding-day no-call requests in memory.
 
     Explicit requests remain independent of derived requests. Reading the full request
     window ensures leave on the first of a month protects the preceding month-end.
     """
     db = get_db()
-    result = db.execute(text(
-        "SELECT surgeon_id, request_type, date FROM surgeon_availability"
-    ))
+    query = (
+        "SELECT a.surgeon_id, a.request_type, a.date, c.key IS NOT NULL AS skip_pre_leave_no_call "
+        "FROM surgeon_availability a LEFT JOIN global_config c "
+        "ON c.key = :prefix || CAST(a.id AS TEXT)"
+    )
+    params = {"prefix": AUTO_NO_CALL_REMOVED}
+    if surgeon_id is not None:
+        query += " WHERE a.surgeon_id=:sid"
+        params["sid"] = surgeon_id
+    result = db.execute(text(query), params)
     rows = result.fetchall()
     requests = {}
     for row in rows:
         mapping = row._mapping
         sid = int(mapping['surgeon_id'])
-        requests.setdefault(sid, []).append({
-            'date': mapping['date'],
-            'request_type': mapping['request_type']
-        })
+        item = {'date': mapping['date'], 'request_type': mapping['request_type']}
+        if mapping.get('skip_pre_leave_no_call'):
+            item['skip_pre_leave_no_call'] = True
+        requests.setdefault(sid, []).append(item)
     if include_derived:
         from scheduling_rules import derive_no_call_requests
         return derive_no_call_requests(requests)

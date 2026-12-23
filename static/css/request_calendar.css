@@ -152,6 +152,7 @@ body:has(.rq-page) .main-content { margin-left: 184px; padding: 24px; }
 .rq-month-navigation .btn { font-size: 22px; min-width: 35px; min-height: 37px; padding: 0 7px; line-height: 1; }
 .rq-cohort { display: grid; gap: 4px; min-width: 0; }
 .rq-cohort select { width: 100%; max-width: 220px; }
+#rqExportForm .btn { min-height: 37px; width: 100%; justify-content: center; }
 .rq-calendar-hint { font-size: 12px; line-height: 1.5; color: var(--rq-muted); padding: 0 14px 12px; }
 .rq-weekdays, .rq-month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .rq-weekdays {
@@ -255,6 +256,8 @@ body:has(.rq-page) .main-content { margin-left: 184px; padding: 24px; }
 .rq-saved-list { display: grid; gap: 4px; margin-bottom: 10px; }
 .rq-saved-list label { display: grid; grid-template-columns: 15px minmax(0, 1fr) auto; align-items: center; gap: 7px; min-height: 32px; padding: 4px 0; border-bottom: 1px solid var(--color-border); font-size: 12px; cursor: pointer; }
 .rq-saved-list input { accent-color: var(--color-primary); }
+.rq-saved-list .rq-note { grid-column: 2 / -1; margin-top: -4px; }
+#rqAutoHelp { margin-bottom: 6px; }
 .rq-saved-kind { white-space: nowrap; }
 .rq-availability-dialog {
   margin: auto;

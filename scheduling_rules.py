@@ -146,8 +146,11 @@ def derive_no_call_requests(availability):
                 seen.add(key)
         by_day = defaultdict(list)
         for item in originals:
-            if item.get("request_type") in LEAVE_TYPES:
-                preceding = (as_date(item["date"]) - timedelta(days=1)).isoformat()
+            if item.get("request_type") in LEAVE_TYPES and not item.get("skip_pre_leave_no_call"):
+                source_date = as_date(item["date"])
+                if source_date == date.min:
+                    continue
+                preceding = (source_date - timedelta(days=1)).isoformat()
                 by_day[preceding].append({
                     "date": item["date"],
                     "request_type": item["request_type"],
@@ -229,6 +232,8 @@ def get_effective_config(config=None):
     result["unavail_credit_days"] = str(min(366, credit_window if credit_window > 0 else 7))
     result["spacing_threshold"] = str(_integer(result["spacing_threshold"], 7, 3, 31))
     result["no_call_hard"] = "1" if _flag(result["no_call_hard"], True) else "0"
+    if result.get("l2g4_balance_group") != "G2B":
+        result["l2g4_balance_group"] = "G3"
     result.update({
         "fairness_cap_uses_credit": "1", "enable_unavail_credit": "1",
         "enable_l2g1_primary_calls": "1", "fairness_horizon": "monthly",
@@ -300,19 +305,26 @@ def cohort_memberships(surgeons, include_nlth=False):
     return groups
 
 
-def fairness_cohort_memberships(surgeons, include_nlth=False):
+def fairness_cohort_memberships(surgeons, include_nlth=False, *, config=None):
     """Separate supervised 2A fairness from dual-qualified/2B-only fairness.
 
     These are comparison pools, not assignment eligibility or monthly-cap
     groups. A dual 2A+2B surgeon stays in G2B even when assigned to 2A; every
     actual call day still contributes to that surgeon's workload. Broad G2
     membership remains available to enforce the existing Group 2 maximum.
+    Only 2B+3 surgeons normally balanced in G3 can move to G2B. Surgeons
+    with both 3 and 4 keep their G4 assignment.
     """
     groups = cohort_memberships(surgeons, include_nlth=include_nlth)
+    supervisors = [s for s in groups["G2"] if level2_group(s) in (2, 3)]
+    if (config or {}).get("l2g4_balance_group") == "G2B":
+        supervisors.extend(s for s in groups["G3"] if level2_group(s) == 4)
+        supervisors.sort(key=lambda s: (str(s.get("name", "")).casefold(), int(s["id"])))
+        groups["G3"] = [s for s in groups["G3"] if level2_group(s) != 4]
     return {
         "G1": groups["G1"],
         "G2A": [surgeon for surgeon in groups["G2"] if level2_group(surgeon) == 1],
-        "G2B": [surgeon for surgeon in groups["G2"] if level2_group(surgeon) in (2, 3)],
+        "G2B": supervisors,
         "G3": groups["G3"],
         "G4": groups["G4"],
     }
@@ -381,7 +393,7 @@ def fairness_summary(schedule, surgeons, days, availability=None, config=None):
     fairness_rule = next(item for item in resolve_soft_rules(config) if item["id"] == "fairness")
     target = fairness_rule["threshold"]
     result = []
-    for key, members in fairness_cohort_memberships(surgeons).items():
+    for key, members in fairness_cohort_memberships(surgeons, config=config).items():
         rows = []
         for surgeon in members:
             sid = int(surgeon["id"])

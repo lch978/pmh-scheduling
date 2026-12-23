@@ -384,8 +384,8 @@ def solve_schedule_or_tools(
     uncovered = required_slots - sum(coverage_terms)
 
     penalties = defaultdict(list)
-    # Fairness alone splits level 2: supervised 2A-only versus dual/2B-only.
-    fairness_cohorts = fairness_cohort_memberships(surgeons)
+    # Monthly and weekend balance use the same pools as the live report.
+    fairness_cohorts = fairness_cohort_memberships(surgeons, config=config)
     fairness_ranges, fairness_overflows, fairness_dispersion = [], [], []
     dispersion_upper_sum = 0
     target = _effective_fairness_cap(integer(rules.get("fairness", {}).get("threshold", config.get("fairness_hard_cap_range", 1)), 1))

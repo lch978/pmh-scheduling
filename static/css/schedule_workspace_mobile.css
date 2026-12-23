@@ -111,6 +111,7 @@
   .sw-setup .sw-link { min-height: 40px; padding-block: 10px; }
   .sw-setup #surgeonFilterField { max-width: none; margin-top: 13px; }
   #phoneExportHost .btn { min-height: 40px; width: 100%; justify-content: center; }
+  #phoneExportHost .btn + .btn { margin-top: 6px; }
 
   .sw-roster { border: 0; background: transparent; box-shadow: none; border-radius: 0; overflow: visible; }
   .sw-roster-toolbar, .sw-availability-note, .sw-roster-footer { display: none; }

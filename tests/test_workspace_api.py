@@ -446,6 +446,41 @@ class WorkspaceApiTests(unittest.TestCase):
             row = connection.execute(text('SELECT manual_less_calls_credit,manual_more_calls_credit FROM surgeons WHERE id=1')).one()
         self.assertEqual(tuple(row), (2, 0))
 
+    def test_configure_max_calls_moves_2b_plus_3_balance_without_changing_eligibility(self):
+        self.login()
+        with self.engine.begin() as connection:
+            connection.execute(text(
+                "INSERT INTO surgeons (id,name,call_levels,team,nlth) VALUES (8,'Dual Caller','2B,3','Team 1',0)"))
+        route = "/config_max_calls"
+        self.assertIn(b'value="G3" selected', self.client.get(route).data)
+        for pool in ("G2B", "G3"):
+            result = self.client.post(route, data={"csrf_token": self.csrf_token, "l2g4_balance_group": pool,
+                                                   "group_3": 5, "l2g4_max_2b": 2}, follow_redirects=True)
+            self.assertIn(f'value="{pool}" selected'.encode(), result.data)
+            ctx = self.client.get("/api/scheduling/context?year=2027&month=2").get_json()
+            self.assertEqual(ctx["config"]["l2g4_balance_group"], pool)
+            self.assertEqual((ctx["max_calls"]["3"], ctx["max_calls"]["l2g4_max_2b"]), (5, 2))
+            schedule = {"2027-02-06": {"2B": 8}, "2027-02-10": {"3": 8}}
+            report = self.post_json("/api/scheduling/validate", self.payload(schedule=schedule)).get_json()
+            for summary, raw, weekends in ((ctx["report"], 0, 0), (report, 2, 1)):
+                dual = [(group["id"], member["raw"], member["weekend_calls"])
+                        for group in summary["cohorts"] for member in group["members"] if member["id"] == 8]
+                self.assertEqual(dual, [(pool, raw, weekends)])
+            days = self.client.get("/cohort_availability_data?start=2027-02-01&end=2027-02-02").get_json()
+            self.assertIn(8, days["days"][self.first_day]["g3"]["available_ids"])
+
+    def test_balance_option_rejects_invalid_group_and_preserves_omitted_value(self):
+        self.login()
+        data = {"csrf_token": self.csrf_token, "group_3": 5}
+        self.client.post("/config_max_calls", data={**data, "l2g4_balance_group": "G2B"})
+        self.client.post("/config_max_calls", data=data)
+        with self.capture_writes() as writes:
+            self.client.post("/config_max_calls", data={**data, "l2g4_balance_group": "G1", "group_3": 0})
+        self.assertEqual(writes, [])
+        context = self.client.get("/api/scheduling/context?year=2027&month=2").get_json()
+        self.assertEqual(context["config"]["l2g4_balance_group"], "G2B")
+        self.assertEqual(context["max_calls"]["3"], 5)
+
     def test_soft_minimum_does_not_raise_hard_maximum(self):
         self.login()
         result = self.client.post('/config_max_calls', data={
