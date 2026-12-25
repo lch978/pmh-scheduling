@@ -1708,11 +1708,26 @@ def create_app(*, initialize_db=False):
             year = int(data.get('year'))
             month = int(data.get('month'))
             version = int(data.get('version'))
+            version_id = int(data['version_id']) if 'version_id' in data else None
         except Exception:
             return jsonify({"error": "Invalid payload"}), 400
         db = get_db()
         with db.begin():
-            res = db.execute(text("DELETE FROM saved_schedule_versions WHERE year=:y AND month=:m AND version=:v"), {"y": year, "m": month, "v": version})
+            params = {"y": year, "m": month, "v": version}
+            lock = " FOR UPDATE" if db.dialect.name == "postgresql" else ""
+            row = db.execute(text(
+                "SELECT id, published FROM saved_schedule_versions "
+                "WHERE year=:y AND month=:m AND version=:v" + lock
+            ), params).mappings().first()
+            if not row:
+                return jsonify(error="Version not found."), 404
+            if row["published"]:
+                return jsonify(error="The published call list is protected. Publish another version first."), 409
+            if version_id is not None and version_id != row["id"]:
+                return jsonify(error="This version was replaced. Reopen the month to review it."), 409
+            res = db.execute(text(
+                "DELETE FROM saved_schedule_versions WHERE id=:id AND NOT COALESCE(published, FALSE)"
+            ), {"id": row["id"]})
             if res.rowcount:
                 db.execute(text("DELETE FROM global_config WHERE key=:key"),
                            {"key": f"schedule_exceptions_v1_{year}_{month}_{version}"})

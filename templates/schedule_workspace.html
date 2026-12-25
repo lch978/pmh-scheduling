@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Scheduling Workspace{% endblock %}
 {% block head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/schedule_workspace.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/schedule_workspace.css', v='levels-1') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/schedule_workspace_mobile.css') }}">
 {% endblock %}
 {% block content %}
@@ -30,13 +30,19 @@
           <label class="sw-field" for="versionSelect"><span>Saved version</span><select id="versionSelect" class="form-control"><option value="">New / unsaved schedule</option></select></label>
         </div>
       </div>
+      <button type="button" id="manageVersions" class="btn btn-ghost btn-sm sw-full" disabled>Manage versions</button>
       <label class="sw-field" for="versionName">Version name<input type="text" id="versionName" class="form-control" maxlength="160" placeholder="e.g. November draft 1"></label>
       <label class="sw-check"><input type="checkbox" id="overwriteVersion"> Update selected version</label>
-      <p class="sw-note">Leave unchecked to save a new version. Publishing makes it the public call list for this month.</p>
+      <p class="sw-note">Leave unchecked to save a new version. Saving a draft from the published call list always creates a new version.</p>
       <div class="sw-divider"></div>
       <div class="sw-panel-heading"><h2>Generation</h2><span class="sw-chip" id="lockedCount">0 fixed</span></div>
-      <label class="sw-field" for="solveSeconds">Time allowance<select id="solveSeconds" class="form-control"><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option></select></label>
-      <p class="sw-note">Lock assignments to keep them when generating again in this workspace. Locks reset on reload; use Preassignment to save monthly fixed duties. All rule exceptions appear in Warnings.</p>
+      <label class="sw-field" for="solveSeconds">Time allowance<select id="solveSeconds" class="form-control"><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option></select></label>
+      <div class="sw-level-controls">
+        <div class="sw-level-heading"><strong>Lock levels</strong><button type="button" id="toggleAllLevels" disabled>Lock all</button></div>
+        <div id="levelLocks" role="group" aria-label="Lock call levels for the month"></div>
+        <p class="sw-note" id="levelsToGenerate" aria-live="polite"></p>
+        <p class="sw-note">Locked levels keep every date, including blanks. Separate cell locks and preassignments take priority. Level locks reset when opening another version or month.</p>
+      </div>
       <button type="button" id="clearLocksButton" class="btn btn-ghost btn-sm sw-full">Clear generation locks</button>
       <details id="priorDetails" class="sw-details"><summary>Previous month <span id="priorStatus" class="sw-chip">Checking</span></summary><p class="sw-note" id="priorSource"></p><div id="priorEditor"></div><label class="sw-check" id="priorEmptyLabel"><input type="checkbox" id="priorConfirmedEmpty"> Confirm unfilled prior dates had no calls</label><button type="button" id="savePriorButton" class="btn btn-ghost btn-sm sw-full">Save prior-month check</button></details>
       <div id="phoneFilterHost" class="sw-phone-only"></div>
@@ -49,7 +55,7 @@
     </aside>
     <section class="sw-roster sw-panel" id="panelRoster" aria-labelledby="rosterTitle">
       <div class="sw-roster-toolbar"><div><h2 id="rosterTitle">Monthly call list</h2><p id="rosterSubtitle" class="sw-note">Loading schedule…</p></div><div id="desktopFilterHost"><label class="sw-field sw-filter" id="surgeonFilterField" for="surgeonFilter">Highlight surgeon<select class="form-control" id="surgeonFilter"><option value="">All surgeons</option></select></label></div></div>
-      <p class="sw-note sw-availability-note">Open a name to see availability: available first, then no call (yellow), then unavailable (grey). All remain selectable for manual overrides.</p>
+      <p class="sw-note sw-availability-note">Menus show eligible surgeons, with available names first, then no call (yellow) and unavailable (grey). Click a level heading to lock it for the month.</p>
       <div id="desktopMetricsHost"><div class="sw-metrics" id="workspaceMetrics"><div><span class="sw-metric-label">Required coverage</span><strong id="coverageMetric">—</strong></div><div><span class="sw-metric-label">Groups within target</span><strong id="fairnessMetric">—</strong></div><div class="sw-metric-warnings"><span class="sw-metric-label">Outstanding warnings</span><strong id="warningMetric">—</strong></div><div class="sw-metric-validation"><span class="sw-metric-label">Validation</span><strong id="validationMetric" class="sw-small-value" role="status">Waiting</strong></div></div></div>
       <details class="sw-phone-only sw-phone-month" id="phoneMonth" open hidden>
         <summary><strong>Month overview</strong><span class="sw-phone-collapse"></span></summary>
@@ -87,6 +93,12 @@
   </div>
   <dialog id="publishDialog" class="sw-dialog" aria-labelledby="publishDialogTitle"><form method="dialog"><header><h2 id="publishDialogTitle">Publish this call list?</h2><button class="sw-icon-button" value="cancel" aria-label="Close publication review">×</button></header><p id="publishReviewText"></p><div id="publishReviewWarnings"></div><p class="sw-note">This updates the shared Supabase database and makes this version the public call list for the selected month.</p><footer><button class="btn btn-ghost" value="cancel">Keep reviewing</button><button class="btn btn-success" value="publish">Publish schedule</button></footer></form></dialog>
 </div>
-<script defer src="{{ url_for('static', filename='js/surgeon_picker.js') }}"></script>
-<script defer src="{{ url_for('static', filename='js/schedule_workspace.js', v='stream-1') }}"></script>
+<dialog class="sw-dialog" id="versionDialog" aria-labelledby="versionTitle">
+  <header><h2 id="versionTitle">Manage versions</h2><button class="sw-icon-button" id="closeVersions" type="button" aria-label="Close versions">×</button></header>
+  <p>The published call list is protected. Deleting an open draft keeps its assignments in the workspace as unsaved edits.</p>
+  <div id="versionList"></div>
+  <p role="status" id="versionMessage"></p>
+</dialog>
+<script defer src="{{ url_for('static', filename='js/surgeon_picker.js', v='levels-1') }}"></script>
+<script defer src="{{ url_for('static', filename='js/schedule_workspace.js', v='levels-1') }}"></script>
 {% endblock %}

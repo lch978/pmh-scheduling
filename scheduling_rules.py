@@ -80,6 +80,17 @@ def level2_group(surgeon):
     return None
 
 
+def eligible_levels(surgeon):
+    """Duties this surgeon can cover, before date restrictions and 1B mirroring."""
+    levels = set(parse_levels(surgeon))
+    group = level2_group(surgeon)
+    if group == 1:
+        levels.add("1A")
+    if group == 2:
+        levels.discard("2B")
+    return [level for level in LEVELS if level in levels]
+
+
 @lru_cache(maxsize=16)
 def _holidays_for_year(year):
     import holidays
@@ -565,17 +576,7 @@ def validate_schedule(schedule, surgeons, *, days=None, availability=None, confi
             if sid not in people:
                 continue
             by_person[sid].append(level)
-            levels = parse_levels(people[sid])
-            l2group = level2_group(people[sid])
-            eligible = level in levels
-            if level == "2A":
-                eligible = l2group in (1, 2)
-            elif level == "2B":
-                eligible = l2group in (3, 4)
-            elif level == "1A" and l2group == 1:
-                eligible = True
-            elif level == "1B" and mirrored and sid == a:
-                eligible = True
+            eligible = level in eligible_levels(people[sid]) or (level == "1B" and mirrored and sid == a)
             if not eligible:
                 add("eligibility", "hard", f"{people[sid].get('name', sid)} is not eligible for {level}.",
                     day, level, sid, [(day, level)], identity={"qualifications": qualifications([sid])})

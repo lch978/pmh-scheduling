@@ -87,7 +87,7 @@ def solve_schedule_or_tools(
     import time
     from collections import defaultdict
     from scheduling_rules import (
-        LEVELS, parse_levels, level2_group, cohort_memberships, fairness_cohort_memberships,
+        LEVELS, parse_levels, eligible_levels, level2_group, cohort_memberships, fairness_cohort_memberships,
         derive_no_call_requests, is_weekend_or_holiday, fairness_credit,
         resolve_soft_rules, validate_schedule, normalize_schedule,
     )
@@ -161,6 +161,7 @@ def solve_schedule_or_tools(
     model = cp_model.CpModel()
     ids = list(by_id)
     eligibility = {sid: set(parse_levels(s.get("call_levels", ""))) for sid, s in by_id.items()}
+    duties = {sid: eligible_levels(s) for sid, s in by_id.items()}
     subgroup = {sid: level2_group(s) for sid, s in by_id.items()}
     nlth_ids = {sid for sid, s in by_id.items() if str(s.get("nlth", "0")).lower() in ("1", "true")}
     uro_only = {sid for sid in ids if eligibility[sid] == {"Urology"}}
@@ -213,14 +214,8 @@ def solve_schedule_or_tools(
                 is_fixed = fixed.get((day, level)) == sid
                 if (day, level) in fixed and not is_fixed:
                     continue
-                eligible = level in eligibility[sid]
-                if level == "2A":
-                    eligible = subgroup[sid] in (1, 2)
-                elif level == "2B":
-                    eligible = subgroup[sid] in (3, 4)
-                elif level == "1A":
-                    eligible = eligible or sid in exceptional
-                elif level == "1B":
+                eligible = level in duties[sid]
+                if level == "1B":
                     # Declared 1A surgeons may appear in the mirrored 1B role.
                     eligible = eligible or "1A" in eligibility[sid]
                 if not is_fixed:

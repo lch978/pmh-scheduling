@@ -7,7 +7,7 @@
   const clone = value => JSON.parse(JSON.stringify(value || {}));
   const phoneLayout = window.matchMedia('(max-width: 900px)');
   const surgeonPicker = new window.SurgeonPicker(root, phoneLayout);
-  const state = {context:null,schedule:{},locks:{},manual:{},report:null,accepted:new Set(),reviewReady:false,optimization:null,version:null,published:false,dirty:false,revision:0,contextToken:0,validationToken:0,generation:null,validationTimer:null,priorDirty:{m1:{},m2:{}},busy:false,saving:false};
+  const state = {context:null,schedule:{},locks:{},levelLocks:new Set(),manual:{},report:null,accepted:new Set(),reviewReady:false,optimization:null,version:null,published:false,dirty:false,revision:0,contextToken:0,validationToken:0,generation:null,validationTimer:null,priorDirty:{m1:{},m2:{}},busy:false,saving:false};
   let phoneDay = null;
   let phoneTab = 'Roster';
   let desktopTab = 'Balance';
@@ -75,13 +75,6 @@
     if(level==='1B'&&mirrored(day))return false;
     return true;
   }
-  function eligible(s,level) {
-    const ls=callLevels(s);
-    if(level==='1A')return ls.includes('1A') || (ls.includes('2A')&&!ls.includes('2B')&&!ls.includes('3'));
-    if(level==='2A')return ls.includes('2A');
-    if(level==='2B')return ls.includes('2B')&&!ls.includes('2A');
-    return ls.includes(level);
-  }
   function availability(day,id) {
     return state.context?.availability_status?.[day]?.[String(id)] || {status:'unknown',label:'Availability not loaded',reasons:[]};
   }
@@ -90,12 +83,17 @@
     const info=availability(day,id);
     return `${person.name} — ${info.label}${info.reasons?.length?' · '+info.reasons.join('; '):''}`;
   }
-  function options(level,selected,all=false,day=null) {
+  function options(level, selected, day, row) {
+    // A declared 1A may also cover 1B beside a Urology-only surgeon.
+    const uro = callLevels(surgeon(row.Urology));
+    const canMirror = level === '1B' && uro.length === 1 && uro[0] === 'Urology';
+    const eligible = s => s.eligible_levels.includes(level) ||
+      (canMirror && String(s.id) === String(row['1A']) && callLevels(s).includes('1A'));
     const rank={available:0,no_call:1,unavailable:2,unknown:3};
-    const surgeons=[...(state.context?.surgeons||[])].sort((a,b)=>(day?(rank[availability(day,a.id).status]??3)-(rank[availability(day,b.id).status]??3):0)||a.name.localeCompare(b.name));
+    const surgeons=state.context.surgeons.filter(s => eligible(s) || String(s.id) === String(selected)).sort((a,b)=>(day?(rank[availability(day,a.id).status]??3)-(rank[availability(day,b.id).status]??3):0)||a.name.localeCompare(b.name));
     const opt=s=>{
       const info=day?availability(day,s.id):null;
-      return `<option value="${esc(s.id)}"${String(s.id)===String(selected)?' selected':''} data-manual-override="${!all&&!eligible(s,level)}"${info?` data-availability="${esc(info.status)}" data-status-label="${esc(info.label)}" data-reasons="${esc((info.reasons||[]).join('; '))}"`:''}>${esc(s.name)}</option>`;
+      return `<option value="${esc(s.id)}"${String(s.id)===String(selected)?' selected':''} ${eligible(s) ? '' : 'hidden disabled'}${info?` data-availability="${esc(info.status)}" data-status-label="${esc(info.label)}" data-reasons="${esc((info.reasons||[]).join('; '))}"`:''}>${esc(s.name)}</option>`;
     };
     return `<option value=""${selected==null||selected===''||Number(selected)===-1?' selected':''}>— Unfilled —</option>`+surgeons.map(opt).join('');
   }
@@ -107,6 +105,11 @@
     $('scheduleMonth').disabled = !chooseMonth;
     $('loadMonthButton').disabled = !chooseMonth;
     root.querySelectorAll('#rosterTable select,#rosterTable button,#priorEditor select,#priorEditor button').forEach(el=>el.disabled=disabled);
+    $('manageVersions').disabled = disabled || !state.context.versions.length;
+    $('generateButton').disabled = disabled || state.levelLocks.size === levels.length;
+    $('toggleAllLevels').disabled = disabled;
+    $('levelLocks').querySelectorAll('button').forEach(b => b.disabled = disabled);
+    root.querySelectorAll('[data-lock-level]').forEach(b => b.disabled = disabled || state.levelLocks.has(b.dataset.lockLevel));
     if(disabled)surgeonPicker.close();
     $('cancelSolveButton').disabled=!state.generation;reviewControls();
   }
@@ -143,26 +146,60 @@
     $('phonePreviousDay').disabled = index === 0;
     $('phoneNextDay').disabled = index === days.length - 1;
   }
+  function generationLocks() {
+    const locks = clone(state.locks);
+    for (const level of state.levelLocks) {
+      for (const day of state.context.days) {
+        (locks[day] ??= {})[level] ??= state.schedule[day]?.[level] ?? -1;
+      }
+    }
+    return locks;
+  }
+  function levelButton(level) {
+    const locked = state.levelLocks.has(level);
+    const label = `${locked ? 'Unlock' : 'Lock'} ${level} for the whole month`;
+    return `<button type="button" class="sw-level-toggle" data-level-lock="${level}" aria-label="${label}" title="${label}" aria-pressed="${locked}">${level}<span aria-hidden="true">${locked ? '◆' : '◇'}</span></button>`;
+  }
+  function renderLevelLocks(locks) {
+    const open = levels.filter(level => !state.levelLocks.has(level));
+    $('levelLocks').innerHTML = levels.map(levelButton).join('');
+    $('toggleAllLevels').textContent = open.length ? 'Lock all' : 'Unlock all';
+    $('levelsToGenerate').textContent = open.length === levels.length ? 'All levels open' :
+      open.length ? `Open for generation · ${open.join(', ')}` : 'Unlock a level to generate.';
+    $('lockedCount').textContent = `${Object.values(locks).reduce((n,row)=>n+Object.keys(row).length,0)} fixed`;
+  }
+  function changeLevelLocks(button) {
+    if (!state.context || state.busy || state.saving) return;
+    const level = button.dataset.levelLock;
+    const host = button.closest('#levelLocks, thead');
+    if (!level) state.levelLocks = new Set(state.levelLocks.size === levels.length ? [] : levels);
+    else if (state.levelLocks.has(level)) state.levelLocks.delete(level);
+    else state.levelLocks.add(level);
+    renderRoster();
+    (level ? host.querySelector(`[data-level-lock="${level}"]`) : button).focus({preventScroll:true});
+    validate().catch(()=>{});
+  }
   function renderRoster() {
     surgeonPicker.close();
     const days=state.context?.days||[]; $('rosterEmpty').hidden=!!days.length;
     if (!days.includes(phoneDay)) phoneDay = days.length ? initialPhoneDay(days) : null;
+    const locks = generationLocks();
     const shownDays=phoneLayout.matches&&phoneDay?[phoneDay]:days;
-    $('rosterTable').querySelector('thead').innerHTML=`<tr><th scope="col">Date</th>${levels.map(l=>`<th scope="col">${esc(l)}</th>`).join('')}</tr>`;
+    $('rosterTable').querySelector('thead').innerHTML=`<tr><th scope="col">Date</th>${levels.map(l=>`<th scope="col">${levelButton(l)}</th>`).join('')}</tr>`;
     $('rosterTable').querySelector('tbody').innerHTML=shownDays.map(day=>{
       const dt=new Date(`${day}T12:00:00Z`),wk=dt.getUTCDay()%6===0,ph=(state.context.holidays||[]).includes(day);
       return `<tr data-date="${esc(day)}" class="${wk?'sw-weekend ':''}${ph?'sw-holiday':''}"><th scope="row"><span class="sw-day-number">${dt.getUTCDate()}</span>${ph?'<span class="sw-day-ph" title="Public holiday">PH</span>':''}<span class="sw-day-name">${dt.toLocaleDateString('en-GB',{weekday:'short',timeZone:'UTC'})}</span></th>${levels.map(level=>{
-        const val=state.schedule[day]?.[level],fixed=Object.hasOwn(state.locks[day]||{},level),covered=level==='1B'&&mirrored(day);
+        const val=state.schedule[day]?.[level],fixed=Object.hasOwn(locks[day]||{},level),covered=level==='1B'&&mirrored(day);
         const needed=required(day,level);
         return `<td>
           <div class="sw-phone-only sw-phone-duty"><strong>${esc(level)}</strong>${level==='Urology'&&!needed?'<small>Optional</small>':''}</div>
           <div class="sw-cell${!val&&needed?' is-empty':''}${fixed?' is-fixed':''}" data-cell-day="${esc(day)}" data-cell-level="${esc(level)}">
-            <select id="roster-${esc(day)}-${esc(level)}" data-surgeon-select data-day="${esc(day)}" data-level="${esc(level)}" data-picker-day="${esc(day)}" aria-label="${esc(dateLabel(day)+' '+level+' surgeon')}">${options(level,val,false,day)}</select>
-            <button type="button" class="sw-lock" data-lock-day="${esc(day)}" data-lock-level="${esc(level)}" aria-pressed="${fixed}" title="${fixed?'Unlock: allow regeneration to change this assignment':'Fix this assignment for generation'}" aria-label="${esc((fixed?'Unlock ':'Fix ')+dateLabel(day)+' '+level)}">${fixed?'◆':'◇'}</button>
+            <select id="roster-${esc(day)}-${esc(level)}" data-surgeon-select data-day="${esc(day)}" data-level="${esc(level)}" data-picker-day="${esc(day)}" aria-label="${esc(dateLabel(day)+' '+level+' surgeon')}">${options(level,val,day,state.schedule[day])}</select>
+            <button type="button" class="sw-lock" data-lock-day="${esc(day)}" data-lock-level="${esc(level)}" aria-pressed="${fixed}" title="${state.levelLocks.has(level)?'Unlock the level first':fixed?'Unlock: allow regeneration to change this assignment':'Fix this assignment for generation'}" aria-label="${esc((fixed?'Unlock ':'Fix ')+dateLabel(day)+' '+level)}">${fixed?'◆':'◇'}</button>
           </div>${covered?'<span class="sw-covered">Covered by 1A</span>':''}</td>`;
       }).join('')}</tr>`;
     }).join('');
-    $('lockedCount').textContent=`${Object.values(state.locks).reduce((n,row)=>n+Object.keys(row).length,0)} fixed`;
+    renderLevelLocks(locks);
     renderPhoneCalendar(days);
     surgeonPicker.enhance($('rosterTable'));highlight(); markIssues(); availabilityControls();
   }
@@ -232,6 +269,48 @@
   function invalidateCellAcceptance(day,level) {
     for(const issue of state.report?.issues||[])if(issueCells(issue).some(cell=>cell.day===day&&cell.level===level))state.accepted.delete(issue.id);
   }
+  function renderVersionList() {
+    $('versionTitle').textContent = `Versions · ${monthLabel()}`;
+    const versions = [...state.context.versions].sort((a,b) => b.version - a.version);
+    $('versionList').innerHTML = versions.map(v => {
+      const name = v.version_name || v.name || '';
+      const title = `v${v.version}${name && name !== 'v'+v.version ? ' · '+name : ''}`;
+      return `<div class="sw-version-row"><strong>${esc(title)}${v.version === state.version ? ' (open)' : ''}</strong>
+        ${v.published ? '<span class="sw-chip good">Published · protected</span>' :
+          `<button type="button" class="btn btn-ghost btn-sm" data-delete-version="${v.version}" aria-label="Delete ${esc(title)}">Delete</button>`}
+      </div>`;
+    }).join('') || '<p>No saved versions for this month.</p>';
+  }
+  async function deleteVersion(version) {
+    const target = state.context.versions.find(v => v.version === version);
+    if (!target || target.published || state.saving || state.busy) return;
+    const name = target.version_name || target.name || '';
+    if (!window.confirm(`Permanently delete version ${version} “${name}” for ${monthLabel()}? This cannot be undone.`)) return;
+    state.saving = true;
+    availabilityControls();
+    const status = $('versionMessage');
+    status.className = '';
+    status.textContent = 'Deleting…';
+    $('versionList').querySelectorAll('button').forEach(b => b.disabled = true);
+    try {
+      await api('/delete_schedule_version', {...monthParts(), version, version_id:target.version_id});
+      state.context.versions = state.context.versions.filter(v => v.version !== version);
+      if (state.version === version) {
+        state.version = null;
+        state.published = false;
+        setDirty();
+      }
+      renderVersions();
+      status.textContent = `Version ${version} deleted.`;
+    } catch (error) {
+      status.className = 'error';
+      status.textContent = error.message;
+    } finally {
+      state.saving = false;
+      renderVersionList();
+      availabilityControls();
+    }
+  }
   function renderVersions() {
     const versions=state.context?.versions||[];
     $('versionSelect').innerHTML='<option value="">New / unsaved schedule</option>'+versions.map(v=>`<option value="${esc(v.version)}"${String(v.version)===String(state.version)?' selected':''}>${esc(v.version_name||v.name||`Version ${v.version}`)}${v.published?' · Published':''}</option>`).join('');
@@ -249,7 +328,7 @@
       const day=prior.dates[key], row={...(prior.schedule?.[day]||prior[key]||{}),...(prior.corrections?.[key]||{})};
       return `<div class="sw-prior-date">${esc(dateLabel(day))}</div>${levels.map(level=>{
         const raw=row[level],value=surgeon(raw)?.id??(state.context.surgeons||[]).find(s=>s.name===raw)?.id??raw;
-        return `<label class="sw-prior-row">${esc(level)}<select id="prior-${key}-${esc(level)}" data-surgeon-select data-prior="${key}" data-prior-level="${esc(level)}" data-picker-day="${esc(day)}" aria-label="${esc(dateLabel(day)+' previous '+level)}">${options(level,value,true,day)}</select></label>`;
+        return `<label class="sw-prior-row">${esc(level)}<select id="prior-${key}-${esc(level)}" data-surgeon-select data-prior="${key}" data-prior-level="${esc(level)}" data-picker-day="${esc(day)}" aria-label="${esc(dateLabel(day)+' previous '+level)}">${options(level,value,day,row)}</select></label>`;
       }).join('')}`;
     }).join('');
     surgeonPicker.enhance($('priorEditor'));
@@ -425,7 +504,7 @@
     clearTimeout(state.validationTimer);const token=++state.validationToken,contextToken=state.contextToken,revision=state.revision;
     state.reviewReady=false;reviewControls();$('validationMetric').textContent='Checking…';
     try {
-      const result=await api('/api/scheduling/validate',{...monthParts(),schedule:clone(state.schedule),preassignments:clone(state.locks),manual_assignments:clone(state.manual),accepted_exceptions:[...state.accepted],prior_last_two:priorPayload(),confirmed_empty:$('priorConfirmedEmpty').checked});
+      const result=await api('/api/scheduling/validate',{...monthParts(),schedule:clone(state.schedule),preassignments:generationLocks(),manual_assignments:clone(state.manual),accepted_exceptions:[...state.accepted],prior_last_two:priorPayload(),confirmed_empty:$('priorConfirmedEmpty').checked});
       if(token!==state.validationToken||contextToken!==state.contextToken||revision!==state.revision)return null;
       const report=result.report||result; renderReport(report);$('validationMetric').textContent='Up to date';return report;
     } catch(error) { if(token===state.validationToken&&contextToken===state.contextToken){$('validationMetric').textContent='Check failed';$('balanceUpdateStatus').textContent='Current totals shown; rule check failed.';message(`Validation failed: ${error.message}`,'error');} throw error; }
@@ -436,11 +515,12 @@
     if(state.dirty&&!window.confirm('Discard the unsaved schedule changes and open this month?')){restoreMonthInput();return;}
     const parts=selectedMonthParts();if(!parts.year||parts.month<1||parts.month>12){message('Choose a valid month.','error');return;}
     root.classList.remove('sw-month-error');
+    state.levelLocks.clear();
     const token=++state.contextToken;state.validationToken++;clearTimeout(state.validationTimer);state.context=null;state.reviewReady=false;availabilityControls();message('Loading month…');
     try {
       const context=await api(`/api/scheduling/context?year=${parts.year}&month=${parts.month}`);
       if(token!==state.contextToken)return;
-      state.context={...context,year:parts.year,month:parts.month};state.accepted=new Set(context.accepted_exceptions||context.report?.accepted_exceptions||[]);state.schedule=normalize(context.schedule||{});state.locks=normalizeLocks(context.preassignments||{});state.manual={};state.optimization=null;state.version=context.selected_version??context.version??null;
+      state.context={...context,year:parts.year,month:parts.month};state.accepted=new Set(context.accepted_exceptions||context.report?.accepted_exceptions||[]);state.schedule=normalize(context.schedule||{});state.locks=normalizeLocks(context.preassignments||{});state.levelLocks.clear();state.manual={};state.optimization=null;state.version=context.selected_version??context.version??null;
       const selected=(context.versions||[]).find(v=>String(v.version)===String(state.version));state.published=!!(selected?.published||context.published);state.revision++;
       $('versionName').value=selected?.version_name||context.version_name||'';$('overwriteVersion').checked=false;
       $('rosterTitle').textContent=monthLabel();$('rosterSubtitle').textContent=`${context.days?.length||0} days · edit any assignment · lock to preserve on generation`;
@@ -466,8 +546,10 @@
     try {
       const data=version?await api(`/load_schedule_version?${new URLSearchParams({...monthParts(),version})}`):{schedule:{}};
       if(token!==state.contextToken)return;
+      state.levelLocks.clear();
+      state.locks = normalizeLocks(state.context.preassignments);
       state.schedule=normalize(data.schedule||data.schedule_data||{});state.accepted=new Set(data.accepted_exceptions||data.report?.accepted_exceptions||[]);state.manual={};state.optimization=null;state.version=version?Number(version):null;
-      const selected=(state.context.versions||[]).find(v=>String(v.version)===String(version));state.published=!!selected?.published;$('versionName').value=selected?.version_name||'';state.revision++;renderVersions();renderRoster();setDirty(false);await validate();
+      const selected=(state.context.versions||[]).find(v=>String(v.version)===String(version));state.published=!!data.published;$('versionName').value=data.name||selected?.version_name||selected?.name||'';$('overwriteVersion').checked=false;state.revision++;renderVersions();renderRoster();setDirty(false);await validate();
     }catch(error){if(token===state.contextToken){message(error.message,'error');$('versionSelect').value=state.version??'';}}finally{if(token===state.contextToken){state.busy=false;availabilityControls();}}
   }
   async function generate() {
@@ -488,7 +570,7 @@
     try {
       const job = await api('/start_solve', {
         ...monthParts(), time_limit_seconds: Number($('solveSeconds').value), allow_empty: true,
-        preassignments: clone(state.locks), prior_last_two: priors, confirmed_empty: $('priorConfirmedEmpty').checked,
+        preassignments: generationLocks(), prior_last_two: priors, confirmed_empty: $('priorConfirmedEmpty').checked,
       }, {
         signal: controller.signal,
         onProgress(progress) {
@@ -551,10 +633,12 @@
         if(accepted.length)$('publishReviewWarnings').insertAdjacentHTML('beforeend',`<details class="sw-details"><summary>${accepted.length} accepted exceptions</summary>${accepted.map(issue=>`<p>${esc(issue.name?issue.name+': ':'')}${esc(issue.message||issue.code)}</p>`).join('')}</details>`);
         const dialog=$('publishDialog');const approved=await new Promise(resolve=>{dialog.addEventListener('close',()=>resolve(dialog.returnValue==='publish'),{once:true});dialog.showModal();});if(!approved)return;
       }
-      const data=await api('/save_schedule_version',{...monthParts(),schedule:clone(state.schedule),publish,version_name:$('versionName').value.trim(),overwrite_version:$('overwriteVersion').checked?state.version:null,preassignments:clone(state.locks),manual_assignments:clone(state.manual),accepted_exceptions:[...state.accepted],prior_last_two:priorPayload(),confirmed_empty:$('priorConfirmedEmpty').checked});
+      const overwrite = $('overwriteVersion').checked && (publish || !state.published)
+        ? state.context.versions.find(v => v.version === state.version) : null;
+      const data=await api('/save_schedule_version',{...monthParts(),schedule:clone(state.schedule),publish,version_name:$('versionName').value.trim(),overwrite_version:overwrite?.version,overwrite_id:overwrite?.version_id,preassignments:generationLocks(),manual_assignments:clone(state.manual),accepted_exceptions:[...state.accepted],prior_last_two:priorPayload(),confirmed_empty:$('priorConfirmedEmpty').checked});
       state.accepted=new Set(data.accepted_exceptions||data.report?.accepted_exceptions||[...state.accepted]);if(data.report)renderReport(data.report);
       state.version=data.version;state.published=!!data.published;$('versionName').value=data.version_name||`Version ${data.version}`;
-      const versions=state.context.versions||[];if(publish)versions.forEach(v=>v.published=false);const index=versions.findIndex(v=>Number(v.version)===Number(data.version));const item={version:data.version,version_name:$('versionName').value,published:state.published};if(index>=0)versions[index]=item;else versions.push(item);state.context.versions=versions;renderVersions();$('overwriteVersion').checked=false;if(revision===state.revision)setDirty(false);message(publish?'Published successfully. This is now the public call list for the month.':'Draft saved to Supabase. The public call list is unchanged.','success');
+      const versions=state.context.versions||[];if(publish)versions.forEach(v=>v.published=false);const index=versions.findIndex(v=>Number(v.version)===Number(data.version));const item={version:data.version,version_id:data.version_id,version_name:$('versionName').value,published:state.published};if(index>=0)versions[index]=item;else versions.push(item);state.context.versions=versions;renderVersions();$('overwriteVersion').checked=false;if(revision===state.revision)setDirty(false);message(publish?'Published successfully. This is now the public call list for the month.':'Draft saved to Supabase. The public call list is unchanged.','success');
     }catch(error){message(error.message,'error');}finally{state.saving=false;availabilityControls();}
   }
   async function savePrior(){
@@ -629,8 +713,34 @@
     renderRoster();
     $('rosterTable').querySelector(`[data-lock-day="${CSS.escape(day)}"][data-lock-level="${CSS.escape(level)}"]`)?.focus({preventScroll:true});
   });
-  $('clearLocksButton').addEventListener('click',()=>{if(!Object.keys(state.locks).length)return;if(window.confirm('Clear all generation locks? The current assignments will remain visible.')){state.locks={};changed();renderRoster();}});
-  $('priorEditor').addEventListener('change',event=>{const el=event.target.closest('[data-prior]');if(!el)return;state.priorDirty[el.dataset.prior][el.dataset.priorLevel]=el.value?Number(el.value):null;changed();});
+  $('manageVersions').addEventListener('click', () => {
+    $('versionMessage').textContent = '';
+    renderVersionList();
+    $('versionDialog').showModal();
+  });
+  $('closeVersions').addEventListener('click', () => $('versionDialog').close());
+  $('versionList').addEventListener('click', event => {
+    const button = event.target.closest('[data-delete-version]');
+    if (button) deleteVersion(Number(button.dataset.deleteVersion));
+  });
+  root.addEventListener('click', event => {
+    const button = event.target.closest('[data-level-lock], #toggleAllLevels');
+    if (button) changeLevelLocks(button);
+  });
+  $('clearLocksButton').addEventListener('click',()=>{if(!state.levelLocks.size&&!Object.keys(state.locks).length)return;if(window.confirm('Clear all generation locks? The current assignments will remain visible.')){state.locks={};state.levelLocks.clear();changed();renderRoster();}});
+  $('priorEditor').addEventListener('change',event=>{
+    const el=event.target.closest('[data-prior]');
+    if(!el)return;
+    const {prior,priorLevel,pickerDay}=el.dataset;
+    state.priorDirty[prior][priorLevel]=el.value?Number(el.value):null;
+    if (priorLevel==='1A'||priorLevel==='Urology') {
+      const column=level=>$('prior-'+prior+'-'+level);
+      const mirror=column('1B');
+      mirror.innerHTML=options('1B',mirror.value,pickerDay,{'1A':column('1A').value,Urology:column('Urology').value});
+      surgeonPicker.sync(mirror);
+    }
+    changed();
+  });
   $('priorConfirmedEmpty').addEventListener('change',changed);
   $('scheduleMonth').addEventListener('change', () => {
     if (phoneLayout.matches) loadMonth();

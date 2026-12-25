@@ -38,6 +38,17 @@ def solve(days, surgeons, fixed=None, availability=None, config=None, caps=None,
 
 
 class ApprovedSchedulerPolicyTests(unittest.TestCase):
+    def test_locked_levels_keep_all_assignments_and_vacancies_while_open_level_changes(self):
+        days = ["2026-06-01", "2026-06-04", "2026-06-07"]
+        people = [surgeon(1, "1A"), surgeon(2, "1B"), surgeon(3, "3"), surgeon(4, "4")]
+        fixed = {day: {"1A": 1, "1B": 2, "2A": -1, "2B": -1, "Urology": -1, "4": -1} for day in days}
+        fixed[days[1]]["4"] = 4
+        result = solve(days, people, fixed=fixed)
+        for day in days:
+            self.assertEqual(result[day]["3"], "Surgeon 3")
+            for level, sid in fixed[day].items():
+                self.assertEqual(result[day][level], None if sid == -1 else f"Surgeon {sid}")
+
     def test_sole_unavailable_candidate_is_never_automatically_assigned(self):
         day = "2026-06-01"
         result = solve([day], [surgeon(1, "1A")], availability={1: [{"date": day, "request_type": "unavailable"}]})

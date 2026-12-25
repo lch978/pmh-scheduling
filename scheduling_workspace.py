@@ -96,10 +96,10 @@ def _names(schedule, surgeons):
 
 def _versions(year, month):
     rows = h.get_db().execute(text(
-        'SELECT version, version_name, published FROM saved_schedule_versions '
+        'SELECT id, version, version_name, published FROM saved_schedule_versions '
         'WHERE year=:y AND month=:m ORDER BY version DESC'),
         {'y': year, 'm': month}).mappings().all()
-    return [{'version': int(row['version']),
+    return [{'version': int(row['version']), 'version_id': row['id'],
              'name': row.get('version_name') or f"v{row['version']}",
              'published': bool(row['published'])} for row in rows]
 
@@ -342,6 +342,7 @@ def _report_for_edits(ctx, data):
 def _public_context(ctx):
     result = {key: value for key, value in ctx.items()
               if key not in ('availability', 'holidays')}
+    result['surgeons'] = [dict(s, eligible_levels=rules.eligible_levels(s)) for s in ctx['surgeons']]
     result['config'] = {key: value for key, value in ctx['config'].items()
                         if not key.startswith('schedule_exceptions_v1_')}
     result['holidays'] = sorted(day for day in ctx['holidays'] if day in ctx['days'])
@@ -452,12 +453,17 @@ def register_scheduling_workspace(app, admin_required, solve_jobs):
         db.commit()  # End the context's read transaction before the explicit write.
         with db.begin():
             if overwrite is not None:
+                lock = ' FOR UPDATE' if db.dialect.name == 'postgresql' else ''
                 row = db.execute(text(
-                    'SELECT id, version_name FROM saved_schedule_versions '
-                    'WHERE year=:y AND month=:m AND version=:v'),
+                    'SELECT id, version_name, published FROM saved_schedule_versions '
+                    'WHERE year=:y AND month=:m AND version=:v' + lock),
                     {'y': year, 'm': month, 'v': overwrite}).mappings().fetchone()
                 if not row:
                     return jsonify(error='Overwrite target version not found.'), 404
+                if row['published'] and not publish:
+                    return jsonify(error='The published call list is protected. Save a new draft instead.'), 409
+                if 'overwrite_id' in data and data['overwrite_id'] != row['id']:
+                    return jsonify(error='This version was replaced. Reopen the month to review it.'), 409
                 version = overwrite
                 version_id = row['id']
                 if requested_acceptances is None:
@@ -497,7 +503,7 @@ def register_scheduling_workspace(app, admin_required, solve_jobs):
                     f'INSERT INTO saved_schedule (year, month, schedule_data) VALUES (:y,:m,{h.json_cast("data")}) '
                     'ON CONFLICT (year, month) DO UPDATE SET schedule_data=EXCLUDED.schedule_data'),
                     {'y': year, 'm': month, 'data': json.dumps(schedule)})
-        return jsonify(version=version, version_name=name, published=publish,
+        return jsonify(version=version, version_id=version_id, version_name=name, published=publish,
                        overwrote=overwrite is not None, report=ctx['report'],
                        accepted_exceptions=ctx['report']['accepted_exceptions'])
 

@@ -46,6 +46,24 @@ body:has(.schedule-workspace) .desktop-sidebar a, body:has(.priorities-page) .de
 .sw-progress {display:flex;align-items:center;gap:16px;padding:13px 16px;margin-bottom:15px;background:#f1f6ff;border:1px solid #cddcf5;border-radius:8px;}.sw-progress strong {font-size:12px;}.sw-progress p {font-size:10px;color:#7890ae;margin-top:4px;}.sw-progress-track {height:5px;background:#dce8fb;border-radius:8px;flex:1;overflow:hidden;}.sw-progress-track span {width:35%;height:100%;display:block;background:#6b95da;animation:sw-progress 1.7s ease-in-out infinite;}@keyframes sw-progress {0%{transform:translateX(-100%)}100%{transform:translateX(400%)}}
 .sw-empty {padding:25px 12px;text-align:center;color:#8b98a8;font-size:12px;line-height:1.7;}.sw-visually-hidden {position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;}
 .sw-dialog {border:1px solid #dce5f0;border-radius:13px;padding:23px;width:min(540px,calc(100vw - 30px));margin:auto;box-shadow:0 20px 80px #10243e30;}.sw-dialog::backdrop {background:#152d4d66;backdrop-filter:blur(2px);}.sw-dialog header {display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:18px;}.sw-dialog h2 {font-size:20px;letter-spacing:-.02em;}.sw-dialog p {font-size:13px;line-height:1.7;color:#667891;margin-bottom:13px;}.sw-dialog footer {display:flex;justify-content:flex-end;gap:9px;margin-top:20px;}.sw-icon-button {background:none;border:none;font-size:25px;cursor:pointer;color:#8291a5;padding:0 5px;}#publishReviewWarnings {max-height:220px;overflow:auto;margin-bottom:15px;}
+.sw-level-controls {margin:14px 0; font-size:12px;}
+.sw-level-heading, .sw-version-row {display:flex; align-items:center; justify-content:space-between; gap:10px;}
+#toggleAllLevels {border:0; background:none; color:#2259ac; font:inherit; font-weight:600; padding:6px 0; cursor:pointer;}
+#levelLocks {display:grid; grid-template-columns:repeat(4,1fr); gap:5px; margin:6px 0 8px;}
+#levelLocks [data-level-lock="Urology"] {grid-column:span 2;}
+.sw-level-toggle {display:flex; align-items:center; justify-content:center; gap:4px; border:1px solid #d8e1eb; border-radius:6px; padding:7px 0; color:#445870; background:#fff; font:600 11px var(--font-sans); cursor:pointer;}
+.sw-level-toggle[aria-pressed=true] {color:#144f99; background:#e5efff; border-color:#6494d8;}
+.sw-level-toggle:disabled {cursor:default; opacity:.65;}
+.sw-roster-table thead .sw-level-toggle {border-color:transparent; background:transparent; width:100%; justify-content:space-between; padding:4px;}
+.sw-roster-table thead .sw-level-toggle[aria-pressed=true] {background:#daeaff; border-color:#a5c3ed;}
+.sw-level-toggle:hover:not(:disabled) {border-color:#6494d8;}
+#levelsToGenerate {color:#275990; font-weight:600; margin-bottom:4px;}
+.sw-version-row {padding:11px 0; border-top:1px solid var(--color-border); font-size:13px;}
+.sw-version-row strong {overflow-wrap:anywhere;}
+.sw-version-row button {color:#a72b34; flex:none;}
+#versionMessage {margin:12px 0 0;}
+#versionMessage.error {color:#a72b34;}
+@media(max-width:900px){#levelLocks button, #toggleAllLevels, #manageVersions, .sw-version-row button {min-height:42px; font-size:13px;}}
 [hidden] {display:none!important;}
 @media(min-width:1800px){.sw-layout{grid-template-columns:235px minmax(600px,1fr) 365px;}.sw-cell select{font-size:12px;}.sw-roster-table{min-width:900px;}.sw-roster-table tbody td{padding:7px 5px;}}
 @media(max-width:1450px){body:has(.schedule-workspace) .desktop-sidebar{width:164px;}body:has(.schedule-workspace) .main-content{margin-left:174px;padding:20px 16px;}.sw-layout{grid-template-columns:190px minmax(420px,1fr) 285px;gap:12px;}.sw-setup,.sw-inspector [role=tabpanel]{padding:13px;}.sw-header h1{font-size:23px;}.sw-actions .btn{font-size:11px;padding:10px;}.sw-metric-label{font-size:9px;}.sw-metrics>div{padding:0 10px;}.sw-filter{max-width:145px;}.sw-inspector h2{font-size:12px;}}

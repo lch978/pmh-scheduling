@@ -262,6 +262,20 @@ class WorkspaceApiTests(unittest.TestCase):
         })
         self.assertEqual({surgeon['id'] for surgeon in context['surgeons']}, set(range(1, 8)))
 
+    def test_picker_eligibility_matches_duty_rules_and_is_independent_of_availability(self):
+        self.login()
+        self.insert_leave_and_independent_no_call()
+        with self.engine.begin() as db:
+            db.execute(text("INSERT INTO surgeons (name,team,call_levels) VALUES "
+                            "('Independent','Team 1','2A,2B'),('Dual','Team 1','2B,3')"))
+        ctx = self.client.get('/api/scheduling/context?year=2027&month=2').get_json()
+        pools = {s['name']: s['eligible_levels'] for s in ctx['surgeons']}
+        self.assertEqual(pools['Primary One'], ['1A', '1B'])
+        self.assertEqual(pools['Supervised Two'], ['1A', '2A'])
+        self.assertEqual(pools['Independent'], ['2A'])
+        self.assertEqual(pools['Dual'], ['2B', '3'])
+        self.assertEqual(pools['Urology Caller'], ['Urology'])
+
     def test_unpublished_history_does_not_satisfy_generation_boundary(self):
         self.login()
         self.insert_prior_version(published=False)

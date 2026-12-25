@@ -104,8 +104,8 @@
       const select = document.getElementById(button.dataset.surgeonPicker);
       if (!select || select.disabled) return;
       this.close();
-      const options = [...select.options];
-      this.current = {button, select, options, index: Math.max(0, select.selectedIndex), search: '', typedAt: 0};
+      const options = [...select.options].filter(option => !option.hidden);
+      this.current = {button, select, options, index: Math.max(0, options.findIndex(option => option.selected)), search: '', typedAt: 0};
       this.menu.setAttribute('aria-label', select.getAttribute('aria-label') || 'Surgeons');
       options.forEach((option, index) => {
         const row = document.createElement('div');
@@ -126,7 +126,7 @@
           status.textContent = option.dataset.statusLabel;
           row.append(status);
         }
-        const details = [option.dataset.manualOverride === 'true' ? 'Manual override · not eligible for this duty' : '', option.dataset.reasons].filter(Boolean);
+        const details = [option.dataset.reasons].filter(Boolean);
         if (details.length) {
           const detail = document.createElement('span');
           detail.className = 'sw-picker-detail';
