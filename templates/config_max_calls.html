@@ -11,11 +11,21 @@
   .cmc-section-title { font-size: 1.05rem; margin: 24px 0 8px; }
   .cmc-section-intro { margin: 0 0 12px; }
   .cmc-actions { text-align: center; margin-top: 8px; }
+  #notifications { margin-top:20px; scroll-margin-top:20px; }
+  #notifications h2 { font-size:1.1rem; margin:0 0 10px; }
+  .cmc-mail-row { display:flex; align-items:center; gap:10px; margin-top:10px; }
+  .cmc-mail-row input,.cmc-mail-row span { min-width:0; flex:1; overflow-wrap:anywhere; }
+  .cmc-mail-row .btn { flex:none; }
+  .cmc-address { border-top:1px solid var(--color-border); padding-top:10px; }
+  .cmc-address button { color:var(--color-danger); }
+  .cmc-warning { color:#824916; font-size:13px; background:#fff6df; padding:10px; border-radius:8px; margin:10px 0; }
+  @media(max-width:480px) { .cmc-mail-row:not(.cmc-address) { align-items:stretch; flex-direction:column; } }
 </style>
 {% endblock %}
 {% block content %}
   <div class="card cmc-card">
     <h1 class="page-title">Configure Maximum Calls per Level Group</h1>
+    <p><a href="#notifications">Manage generation emails ↓</a></p>
     <form method="post" action="{{ url_for('config_max_calls') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="cmc-row">
@@ -108,4 +118,30 @@
       </div>
     </form>
   </div>
+  <section id="notifications" class="card cmc-card" aria-labelledby="mailTitle">
+    <h2 id="mailTitle">Generation emails</h2>
+    <p class="cmc-hint cmc-section-intro">Everyone on this list receives a separate email when a background run finishes or fails. Viewing a draft or downloading Excel requires administrator sign-in.</p>
+    {% if config_storage_error %}
+    <p class="cmc-warning">The generation tables are unavailable. Check the database setup before adding addresses.</p>
+    {% else %}
+    {% if not background_ready or not mail_ready %}
+    <p class="cmc-warning">{% if not background_ready %}The background worker needs to be connected. {% endif %}{% if not mail_ready %}Email delivery needs a configured sender. {% endif %}You can manage the list now. <a href="https://github.com/lch978/pmh-scheduling/blob/master/scripts/GENERATION.md" rel="noopener" target="_blank">Setup instructions</a></p>
+    {% endif %}
+    <form method="post" action="{{ url_for('change_recipient') }}" class="cmc-mail-row">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input class="form-control" type="email" name="email" id="recipientEmail" placeholder="name@example.com" aria-label="Email address" maxlength="254" required>
+      <button type="submit" class="btn btn-primary" name="action" value="add">Add email</button>
+    </form>
+    {% for address in notification_emails %}
+      <form method="post" action="{{ url_for('change_recipient') }}" class="cmc-mail-row cmc-address">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="email" value="{{ address }}">
+        <span>{{ address }}</span>
+        <button class="btn btn-sm btn-ghost" type="submit" name="action" value="remove" aria-label="Remove {{ address }}">Remove</button>
+      </form>
+    {% else %}
+      <p class="subtle" style="margin-top:14px">No recipients yet. Drafts will still appear in generation history.</p>
+    {% endfor %}
+    {% endif %}
+  </section>
 {% endblock %}

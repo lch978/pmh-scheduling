@@ -3,6 +3,10 @@
 !app.py
 !cloud_run.py
 !helper.py
+!generation.py
+!generation_cloud.py
+!generation_worker.py
+!generation_mail.py
 !request_calendar.py
 !scheduler.py
 !scheduling_rules.py

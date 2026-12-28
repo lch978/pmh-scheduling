@@ -1,0 +1,116 @@
+"""Run in the project owner's Google Cloud Shell. No third-party Python packages needed."""
+from getpass import getpass
+import json
+import re
+import subprocess
+import sys
+import time
+
+PROJECT = 'adept-fx-439413-b8'
+REGION = 'asia-east1'
+SERVICE = 'pmh-scheduling-taiwan'
+JOB = SERVICE + '-generation'
+QUEUE = 'pmh-generation'
+LOCATION = f'projects/{PROJECT}/locations/{REGION}'
+REGION_FLAG = '--region=' + REGION
+LOCATION_FLAG = '--location=' + REGION
+
+
+def gcloud(*args, stdin=None, optional=False):
+    result = subprocess.run(['gcloud', '--quiet', '--project=' + PROJECT, *args],
+                            input=stdin, text=True, capture_output=True)
+    if result.returncode:
+        if optional and ('NOT_FOUND' in result.stderr or 'not found' in result.stderr.lower()
+                         or 'could not be found' in result.stderr.lower() or 'could not find' in result.stderr.lower()):
+            return ''
+        # Never print service descriptions, secret values or unfiltered CLI errors.
+        code = re.search(r'\b(PERMISSION_DENIED|NOT_FOUND|UNAUTHENTICATED|INVALID_ARGUMENT|ALREADY_EXISTS)\b',
+                         result.stderr)
+        problem = code.group() if code else 'check access, resources and CLI options'
+        raise SystemExit(f"Failed during gcloud {' '.join(args[:3])} ({problem}).")
+    return result.stdout.strip()
+
+
+def ensure_account(name):
+    address = f'{name}@{PROJECT}.iam.gserviceaccount.com'
+    if not gcloud('iam', 'service-accounts', 'describe', address, '--format=value(email)', optional=True):
+        gcloud('iam', 'service-accounts', 'create', name)
+        # IAM creation can take a moment to propagate.
+        time.sleep(5)
+    return address
+
+
+def store_secret(name, value):
+    if not gcloud('secrets', 'describe', name, '--format=value(name)', optional=True):
+        gcloud('secrets', 'create', name, '--replication-policy=automatic')
+    version = gcloud('secrets', 'versions', 'add', name, '--data-file=-', '--format=value(name)', stdin=value)
+    return name + ':' + version.rsplit('/', 1)[-1]
+
+
+def main():
+    if not sys.stdin.isatty():
+        raise SystemExit('Run this file interactively from Google Cloud Shell.')
+    print(f'Configuring Gmail, Cloud Tasks and a 40-minute worker for {SERVICE} in {PROJECT}.')
+    service = json.loads(gcloud('run', 'services', 'describe', SERVICE, REGION_FLAG, '--format=json'))
+    revision = service['status']['latestReadyRevisionName']
+    image = gcloud('run', 'revisions', 'describe', revision, REGION_FLAG, '--format=value(status.imageDigest)')
+    if '@sha256:' not in image:
+        raise SystemExit('No immutable image for the ready service revision.')
+    spec = service['spec']['template']['spec']
+    web = spec.get('serviceAccountName') or '896330601032-compute@developer.gserviceaccount.com'
+    db = next((e for e in spec['containers'][0].get('env', []) if e['name'] == 'DATABASE_URL'), None)
+    existing = gcloud('run', 'jobs', 'describe', JOB, REGION_FLAG, '--format=json', optional=True)
+    if existing and json.loads(existing)['metadata'].get('labels', {}).get('component') != 'pmh-generation':
+        raise SystemExit('An unrelated job already uses the requested name.')
+    sender = input('Gmail or Workspace sender address: ').strip()
+    if not re.fullmatch(r'[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', sender):
+        raise SystemExit('Invalid sender address.')
+    password = getpass('16-character Google app password (hidden): ').replace(' ', '')
+    if not re.fullmatch(r'[a-zA-Z0-9]{16}', password):
+        raise SystemExit('Create a Google app password at https://myaccount.google.com/apppasswords')
+    print('Preparing the queue and scoped worker identities…')
+    gcloud('services', 'enable', 'cloudtasks.googleapis.com', 'secretmanager.googleapis.com',
+           'run.googleapis.com', 'iam.googleapis.com')
+    worker = ensure_account('pmh-generation-worker')
+    dispatcher = ensure_account('pmh-generation-dispatch')
+    if not gcloud('tasks', 'queues', 'describe', QUEUE, LOCATION_FLAG, '--format=value(name)', optional=True):
+        gcloud('tasks', 'queues', 'create', QUEUE, LOCATION_FLAG, '--max-attempts=5', '--min-backoff=10s',
+               '--max-dispatches-per-second=1')
+    gcloud('tasks', 'queues', 'add-iam-policy-binding', QUEUE, LOCATION_FLAG,
+           '--member=serviceAccount:' + web, '--role=roles/cloudtasks.enqueuer')
+    gcloud('iam', 'service-accounts', 'add-iam-policy-binding', dispatcher,
+           '--member=serviceAccount:' + web, '--role=roles/iam.serviceAccountUser')
+    print('Storing the app password in Secret Manager…')
+    secrets = {'SCHEDULE_SMTP_PASSWORD': store_secret('pmh-generation-gmail', password)}
+    del password
+    # With no DATABASE_URL override the same private image supplies the database.
+    if db:
+        if 'valueFrom' in db:
+            ref = db['valueFrom']['secretKeyRef']
+            secrets['DATABASE_URL'] = ref['name'] + ':' + ref['key']
+        else:
+            secrets['DATABASE_URL'] = store_secret('pmh-generation-db', db['value'])
+    for binding in secrets.values():
+        gcloud('secrets', 'add-iam-policy-binding', binding.split(':')[0],
+               '--member=serviceAccount:' + worker, '--role=roles/secretmanager.secretAccessor')
+    print('Deploying the worker from the web service’s image…')
+    gcloud('run', 'jobs', 'deploy', JOB, REGION_FLAG, '--image=' + image, '--service-account=' + worker,
+           '--tasks=1', '--cpu=2', '--memory=2Gi', '--task-timeout=40m', '--max-retries=1',
+           '--command=python', '--args=-m,generation_worker', '--labels=component=pmh-generation',
+           '--set-secrets=' + ','.join(f'{k}={v}' for k, v in secrets.items()),
+           '--set-env-vars=SCHEDULE_SMTP_USERNAME=' + sender + ',SCHEDULE_PUBLIC_URL=https://call-list.com')
+    gcloud('run', 'jobs', 'add-iam-policy-binding', JOB, REGION_FLAG,
+           '--member=serviceAccount:' + dispatcher, '--role=roles/run.invoker')
+    print('Checking the queue and Gmail login without sending any messages…')
+    gcloud('run', 'jobs', 'execute', JOB, REGION_FLAG, '--args=-m,generation_worker,--check', '--wait')
+    print('Connecting the web service to Cloud Tasks…')
+    config = dict(SCHEDULE_TASK_QUEUE=f'{LOCATION}/queues/{QUEUE}', SCHEDULE_TASK_ACCOUNT=dispatcher,
+                  SCHEDULE_RUN_JOB=f'{LOCATION}/jobs/{JOB}', SCHEDULE_MAIL_ENABLED='1',
+                  SCHEDULE_WORKER_MODE='tasks')
+    gcloud('run', 'services', 'update', SERVICE, REGION_FLAG,
+           '--update-env-vars=' + ','.join(f'{k}={v}' for k, v in config.items()))
+    print('Ready. Add recipients at https://call-list.com/config_max_calls#notifications')
+
+
+if __name__ == '__main__':
+    main()

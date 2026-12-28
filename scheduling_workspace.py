@@ -94,6 +94,27 @@ def _names(schedule, surgeons):
             for day, assignments in schedule.items()}
 
 
+def insert_version(db, year, month, schedule, name, publish=False, *, background=False):
+    """Allocate version numbers in the same transaction as a manual or worker save."""
+    params = {'y': year, 'm': month, 'data': json.dumps(schedule), 'published': publish}
+    if db.dialect.name == 'postgresql':
+        db.execute(text("SELECT pg_advisory_xact_lock(167406, :period)"),
+                   {'period': year * 100 + month})
+    # SQLite serializes writes. Keeping MAX inside the INSERT avoids a read/write race.
+    row = db.execute(text(
+        'INSERT INTO saved_schedule_versions (year,month,version,version_name,schedule_data,published) '
+        f'SELECT :y,:m,COALESCE(MAX(version),0)+1,:name,{h.json_cast("data")},:published '
+        'FROM saved_schedule_versions WHERE year=:y AND month=:m RETURNING id,version'),
+        dict(params, name=name)).mappings().one()
+    if not name:
+        name = f"v{row['version']}"
+        if background:
+            name = 'Background draft · ' + name
+        db.execute(text('UPDATE saved_schedule_versions SET version_name=:name WHERE id=:id'),
+                   {'name': name, 'id': row['id']})
+    return row['version'], row['id'], name
+
+
 def _versions(year, month):
     rows = h.get_db().execute(text(
         'SELECT id, version, version_name, published FROM saved_schedule_versions '
@@ -262,7 +283,7 @@ def _availability_status(days, surgeons, availability, team_day_prefs):
     return result
 
 
-def _context(year, month, *, schedule=None, prior_overrides=None, confirmed_empty=False):
+def _context(year, month, *, schedule=None, prior_overrides=None, confirmed_empty=False, version_id=None):
     surgeons = h.get_all_surgeons()
     h.apply_monthly_nlth(surgeons, year, month)
     config = h.get_global_config()
@@ -282,14 +303,21 @@ def _context(year, month, *, schedule=None, prior_overrides=None, confirmed_empt
                                   surgeons, year, month, fixed=True)
     selected_version = None
     if schedule is None:
-        chosen = next((version for version in versions if version['published']),
-                      versions[0] if versions else None)
+        if version_id is not None:
+            chosen = next((v for v in versions if v['version_id'] == int(version_id)), None)
+            if not chosen:
+                raise ValueError('This saved version is no longer available. Open the month to see other versions.')
+        else:
+            chosen = next((version for version in versions if version['published']),
+                          versions[0] if versions else None)
         if chosen:
             selected_version = chosen['version']
             row = h.get_db().execute(text(
                 'SELECT schedule_data FROM saved_schedule_versions '
-                'WHERE year=:y AND month=:m AND version=:v'),
-                {'y': year, 'm': month, 'v': selected_version}).mappings().fetchone()
+                'WHERE id=:id'),
+                {'id': chosen['version_id']}).mappings().fetchone()
+            if not row:
+                raise ValueError('This saved version is no longer available.')
             schedule = _decode(row['schedule_data']) if row else {}
         else:
             row = h.get_db().execute(text(
@@ -355,6 +383,33 @@ def _public_context(ctx):
     return result
 
 
+class MissingHistory(ValueError):
+    def __init__(self, prior):
+        self.prior = prior
+        super().__init__('Enter the previous month’s last two days or explicitly confirm no calls.')
+
+
+def generation_request(data):
+    year, month = _month(data)
+    ctx = _context(year, month, schedule={}, prior_overrides=data.get('prior_last_two'),
+                   confirmed_empty=data.get('confirmed_empty') is True)
+    if ctx['prior'].get('needs_confirmation'):
+        raise MissingHistory(ctx['prior'])
+    fixed = ctx['preassignments']
+    if 'preassignments' in data:
+        fixed = _schedule_ids(data['preassignments'] or {}, ctx['surgeons'], year, month, fixed=True)
+    return ctx, fixed
+
+
+def solver_inputs(ctx, fixed):
+    return dict(days=ctx['days'], surgeons=ctx['surgeons'],
+                prev_schedule=ctx['prior'].get('previous_weekend_schedule') or ctx['prior'].get('schedule'),
+                public_holidays=sorted(ctx['holidays']), preassignments=fixed, allow_empty=True,
+                config_override={k: v for k, v in ctx['config'].items() if not k.startswith('schedule_exceptions_v1_')},
+                max_calls_override=ctx['max_calls'], availability_override=ctx['availability'],
+                team_day_prefs_override=ctx['team_day_prefs'])
+
+
 def register_scheduling_workspace(app, admin_required, solve_jobs):
     app.config['LOCAL_TEST_MODE'] = __import__('os').environ.get('PMH_LOCAL_TEST') == '1'
 
@@ -386,7 +441,7 @@ def register_scheduling_workspace(app, admin_required, solve_jobs):
     @admin_required
     def scheduling_context():
         try:
-            return jsonify(_public_context(_context(*_month(request.args))))
+            return jsonify(_public_context(_context(*_month(request.args), version_id=request.args.get('version_id'))))
         except ValueError as error:
             return jsonify(error=str(error)), 400
 
@@ -477,19 +532,7 @@ def register_scheduling_workspace(app, admin_required, solve_jobs):
                     {'name': name, 'data': json.dumps(schedule), 'published': publish,
                      'y': year, 'm': month, 'v': version})
             else:
-                maximum = db.execute(text(
-                    'SELECT COALESCE(MAX(version),0) FROM saved_schedule_versions WHERE year=:y AND month=:m'),
-                    {'y': year, 'm': month}).scalar_one()
-                version = int(maximum) + 1
-                name = name or f'v{version}'
-                db.execute(text(
-                    'INSERT INTO saved_schedule_versions (year,month,version,version_name,schedule_data,published) '
-                    f'VALUES (:y,:m,:v,:name,{h.json_cast("data")},:published)'),
-                    {'y': year, 'm': month, 'v': version, 'name': name,
-                     'data': json.dumps(schedule), 'published': publish})
-                version_id = db.execute(text(
-                    'SELECT id FROM saved_schedule_versions WHERE year=:y AND month=:m AND version=:v'),
-                    {'y': year, 'm': month, 'v': version}).scalar_one()
+                version, version_id, name = insert_version(db, year, month, schedule, name, publish)
             ctx['report'] = _decorate_report(ctx['report'], requested_acceptances or [])
             _write_accepted_exceptions(db, year, month, version, version_id,
                                        ctx['report']['accepted_exceptions'])
@@ -591,14 +634,10 @@ def register_scheduling_workspace(app, admin_required, solve_jobs):
                     if updates is not None:
                         updates.put(dict(status='running', progress=info))
                 solution, objective = solve_schedule_or_tools(
-                    days=ctx['days'], surgeons=ctx['surgeons'],
-                    prev_schedule=ctx['prior'].get('previous_weekend_schedule') or ctx['prior'].get('schedule'),
-                    public_holidays=ctx['holidays'], preassignments=preassignments,
-                    time_limit_seconds=limit, request_deadline=deadline, allow_empty=True,
+                    **solver_inputs(ctx, preassignments),
+                    time_limit_seconds=limit, request_deadline=deadline,
                     num_search_workers=app.config.get('SOLVE_SEARCH_WORKERS', 8),
-                    cancel_event=job['cancel_event'], progress_callback=progress,
-                    config_override=ctx['config'], max_calls_override=ctx['max_calls'],
-                    availability_override=ctx['availability'], team_day_prefs_override=ctx['team_day_prefs'])
+                    cancel_event=job['cancel_event'], progress_callback=progress)
                 if job['cancel_event'].is_set():
                     job['status'] = 'cancelled'
                     return
@@ -650,16 +689,10 @@ def register_scheduling_workspace(app, admin_required, solve_jobs):
         started = time.monotonic()
         data = request.get_json(silent=True) or {}
         try:
-            year, month = _month(data)
+            ctx, fixed = generation_request(data)
             limit = max(5, min(600, int(data.get('time_limit_seconds', 60))))
-            ctx = _context(year, month, schedule={}, prior_overrides=data.get('prior_last_two'),
-                           confirmed_empty=data.get('confirmed_empty') is True)
-            if ctx['prior'].get('needs_confirmation'):
-                return jsonify(error='Enter the previous month’s last two days or explicitly confirm no calls.',
-                               prior=ctx['prior']), 409
-            fixed = ctx['preassignments']
-            if 'preassignments' in data:
-                fixed = _schedule_ids(data['preassignments'] or {}, ctx['surgeons'], year, month, fixed=True)
+        except MissingHistory as error:
+            return jsonify(error=str(error), prior=error.prior), 409
         except (TypeError, ValueError) as error:
             return jsonify(error=str(error)), 400
         job = dict(status='running', best=None, accepted_exceptions=[], progress={'stage': 'Preparing model'},

@@ -3,16 +3,18 @@
 {% block head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/schedule_workspace.css', v='levels-1') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/schedule_workspace_mobile.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/generation.css', v='1') }}">
 {% endblock %}
 {% block content %}
 <div class="schedule-workspace" id="scheduleWorkspace">
-  <div class="sw-environment"><span class="sw-dot"></span><strong>Local test copy</strong><span>Connected to your shared Supabase database. Saving, publishing and changing settings update the shared records.</span></div>
+  {% if local_test_mode %}<div class="sw-environment"><span class="sw-dot"></span><strong>Local test copy</strong><span>Saving, publishing and changing settings update the connected database.</span></div>{% endif %}
   <header class="sw-header">
     <div><p class="sw-eyebrow">PMH · CALL LIST</p><div class="sw-title-line"><h1>Scheduling workspace</h1><span id="phoneStatusHost" class="sw-phone-only"></span></div><p class="sw-subtitle">Build the month, check the balance, and publish with the full picture.</p></div>
     <div id="phonePeriodHost" class="sw-phone-only"></div>
     <div class="sw-actions">
       <button type="button" id="generateButton" class="btn btn-primary" disabled>Generate schedule</button>
       <button type="button" id="phoneSetupButton" class="btn btn-ghost sw-phone-only" aria-controls="workspaceSetup" aria-expanded="false">Setup</button>
+      <button type="button" id="backgroundButton" class="btn btn-ghost" aria-haspopup="dialog">Background runs</button>
       <div class="sw-save-actions"><button type="button" id="saveDraftButton" class="btn btn-ghost" disabled>Save draft</button><button type="button" id="publishButton" class="btn btn-success" disabled>Review &amp; publish</button></div>
     </div>
   </header>
@@ -37,6 +39,7 @@
       <div class="sw-divider"></div>
       <div class="sw-panel-heading"><h2>Generation</h2><span class="sw-chip" id="lockedCount">0 fixed</span></div>
       <label class="sw-field" for="solveSeconds">Time allowance<select id="solveSeconds" class="form-control"><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option></select></label>
+      <button type="button" id="setupBackground" class="btn btn-ghost btn-sm sw-full" aria-haspopup="dialog">Generate in background</button>
       <div class="sw-level-controls">
         <div class="sw-level-heading"><strong>Lock levels</strong><button type="button" id="toggleAllLevels" disabled>Lock all</button></div>
         <div id="levelLocks" role="group" aria-label="Lock call levels for the month"></div>
@@ -99,6 +102,29 @@
   <div id="versionList"></div>
   <p role="status" id="versionMessage"></p>
 </dialog>
+<dialog class="sw-dialog" id="backgroundDialog" aria-labelledby="backgroundTitle">
+  <header><h2 id="backgroundTitle">Background runs</h2><button type="button" class="sw-icon-button" id="closeBackground" aria-label="Close background runs">×</button></header>
+  <section class="bg-setup">
+    <h3 id="backgroundMonth"></h3>
+    <p id="backgroundScope"></p>
+    <div class="bg-controls">
+      <label for="backgroundSeconds" class="sw-field">Time allowance
+        <select id="backgroundSeconds" class="form-control">
+          {% for seconds in (10,30,60,120,300,600,900,1800) %}
+            <option value="{{ seconds }}">{{ seconds if seconds < 60 else seconds // 60 }} {{ 'seconds' if seconds < 60 else ('minute' if seconds == 60 else 'minutes') }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="button" id="startBackground" class="btn btn-primary" disabled>Generate in background</button>
+    </div>
+    <p><span id="backgroundMail"></span> <a href="{{ url_for('config_max_calls', _anchor='notifications') }}" target="_blank" rel="noopener">Manage emails</a></p>
+  </section>
+  <p id="backgroundMessage" role="status" aria-live="polite"></p>
+  <div class="bg-row"><h3>Generation history</h3><button class="btn btn-ghost btn-sm" type="button" id="refreshBackground">Refresh</button></div>
+  <div id="backgroundHistory"></div>
+  <footer><button type="button" class="btn btn-ghost btn-sm" id="moreBackground" hidden>Show older runs</button></footer>
+</dialog>
 <script defer src="{{ url_for('static', filename='js/surgeon_picker.js', v='levels-1') }}"></script>
-<script defer src="{{ url_for('static', filename='js/schedule_workspace.js', v='levels-1') }}"></script>
+<script defer src="{{ url_for('static', filename='js/generation.js', v='1') }}"></script>
+<script defer src="{{ url_for('static', filename='js/schedule_workspace.js', v='jobs-1') }}"></script>
 {% endblock %}

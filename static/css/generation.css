@@ -1,0 +1,27 @@
+#backgroundDialog { width:min(590px,calc(100vw - 24px)); max-height:90dvh; color:var(--color-text); }
+#backgroundDialog h3 { font-size:15px; margin:0; }
+#backgroundDialog p { margin:6px 0 0; line-height:1.5; }
+#backgroundDialog .bg-setup { padding:16px; border:1px solid #d2e1f7; background:#f4f8ff; border-radius:10px; }
+#backgroundDialog .bg-controls { display:flex; align-items:flex-end; gap:10px; margin:14px 0 10px; }
+#backgroundDialog .sw-field { flex:1; margin:0; }
+#backgroundDialog .bg-controls .btn,#backgroundSeconds { height:42px; }
+#backgroundDialog #backgroundMessage { margin:12px 0; color:#214a99; font-weight:600; }
+#backgroundDialog .bg-row { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+#backgroundDialog .bg-job { border-top:1px solid var(--color-border); padding:14px 0; font-size:14px; margin-top:8px; }
+#backgroundDialog .bg-job .bg-row:last-child { margin-top:8px; color:#596983; }
+#backgroundDialog .bg-job a { text-decoration:none; }
+#backgroundDialog [data-cancel-job] { color:var(--color-danger); }
+#backgroundDialog [hidden] { display:none; }
+#backgroundDialog footer { margin:0; }
+#setupBackground { margin:-4px 0 12px; }
+@media(max-width:900px) {
+  #backgroundButton { grid-column:1/-1; }
+  #backgroundDialog { padding:16px; }
+  #backgroundDialog .btn { min-height:40px; }
+  #backgroundDialog .sw-icon-button { min-width:40px; min-height:40px; }
+  #backgroundSeconds { font-size:16px; }
+}
+@media(max-width:520px) {
+  #backgroundDialog .bg-controls { flex-direction:column; align-items:stretch; }
+  #backgroundDialog .bg-job small:empty { display:none; }
+}

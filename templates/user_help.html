@@ -93,6 +93,13 @@
     <p>G2 balance is split into G2A (2A-only surgeons) and G2B (2B surgeons, including those qualified for both 2A and 2B). Each group is balanced separately using total call days and existing credits. In <a href="{{ url_for('config_max_calls') }}">Configure Max Calls</a>, choose G3 (default) or G2B for the 2B+3 subgroup. This changes monthly and weekend or holiday balance while keeping the same call limits and eligibility.</p>
     <p>Manual edits and preassignments can override scheduling rules. Exceptions remain reviewable and do not block administrator publication. Empty required duties and unmet minimum targets are reported.</p>
     <p><a href="{{ url_for('scheduling_priorities') }}">Scheduling Priorities</a> gathers all soft preferences in one page. Advanced controls change their order and weights; weights compare rules within the same priority.</p>
+    <h2>Generate while the workspace is closed</h2>
+    <ol>
+      <li>Administrators can add or remove individual addresses under <a href="{{ url_for('config_max_calls', _anchor='notifications') }}">Configure Max Calls → Generation emails</a>. Check that a sender is configured. Each recipient gets a separate message.</li>
+      <li>Open the month, review the previous month and lock any duties to preserve. Choose <strong>Background runs</strong> and select a time allowance up to 30 minutes. Select <strong>Generate in background</strong> and wait for the queue confirmation. You can then close the page. Save any unrelated unsaved edits separately.</li>
+      <li>Return to <strong>Background runs</strong> on any device to check progress or select <strong>Cancel run</strong>. Cancellation stops a queued or running job without saving a draft. Each successful run creates a new draft using the rules and requests captured when you submitted it. Check any later request changes before publishing.</li>
+      <li>Sign in to open the version or download Excel from history or the email. The links follow that saved version, including later edits, and stop working if it is deleted. A failed email leaves the saved draft available in history.</li>
+    </ol>
     <h2>Review and accept exceptions</h2>
     <ul>
       <li><strong>Red borders</strong> mark every cell involved in an outstanding hard-rule violation, including both call dates in a rest conflict. Soft-preference warnings are <strong>yellow</strong>; no-call warnings follow the selected hard/soft mode.</li>

@@ -633,6 +633,10 @@ def create_app(*, initialize_db=False):
         )
         return render_template(
             'config_max_calls.html',
+            config_storage_error=app.config.get('GENERATION_UNAVAILABLE'),
+            notification_emails=[] if app.config.get('GENERATION_UNAVAILABLE') else generation.mail.recipients(get_db()),
+            mail_ready=generation.mail_enabled(),
+            background_ready=not app.config.get('GENERATION_UNAVAILABLE') and generation.queue_enabled(),
             config=config,
             balance_group=get_global_config()["l2g4_balance_group"],
             level34_surgeons=level34_surgeons,
@@ -768,9 +772,21 @@ def create_app(*, initialize_db=False):
             flash("Nothing to export!", "error")
             return redirect(url_for('new_schedule', year=year, month=month))
 
-        # 1) Load schedule dict
-        schedule = json.loads(sched_json)
+        return schedule_workbook(year, month, json.loads(sched_json))
 
+    @app.get('/schedule_versions/<int:version_id>/excel')
+    @admin_required
+    def download_version(version_id):
+        row = get_db().execute(text(
+            "SELECT year,month,schedule_data FROM saved_schedule_versions WHERE id=:id"
+        ), {'id': version_id}).mappings().first()
+        if not row:
+            abort(404)
+        result = schedule_workbook(row['year'], row['month'], coerce_json_column(row['schedule_data']))
+        result.headers['Cache-Control'] = 'private, no-store'
+        return result
+
+    def schedule_workbook(year, month, schedule):
         # 2) Build schedule DataFrame
         df_sched = (
             pd.DataFrame.from_dict(schedule, orient='index')
@@ -1888,6 +1904,8 @@ def create_app(*, initialize_db=False):
 
     from request_calendar import register_request_calendar
     from scheduling_workspace import register_scheduling_workspace
+    import generation
+    generation.register_generation(app, admin_required)
     register_request_calendar(app, is_admin_authenticated)
     register_scheduling_workspace(app, admin_required, solve_jobs)
     return app

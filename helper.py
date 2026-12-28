@@ -89,6 +89,47 @@ def close_db(error=None):
 
 
 
+def init_generation_tables(db):
+    """Install only the private generation queue and notification list, atomically."""
+    postgres = db.dialect.name == 'postgresql'
+    if postgres:
+        # Concurrent cold starts must not race to create the same tables.
+        db.execute(text("SELECT pg_advisory_xact_lock(167405, 1)"))
+    db.exec_driver_sql("""
+        CREATE TABLE IF NOT EXISTS generation_jobs (
+            id TEXT PRIMARY KEY,
+            year INTEGER NOT NULL,
+            month INTEGER NOT NULL,
+            seconds INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            submitted BIGINT NOT NULL,
+            started BIGINT,
+            finished BIGINT,
+            heartbeat BIGINT,
+            owner TEXT,
+            stage TEXT,
+            inputs TEXT,
+            version_id INTEGER,
+            result TEXT,
+            error TEXT,
+            notification TEXT
+        )
+    """)
+    db.exec_driver_sql("""
+        CREATE INDEX IF NOT EXISTS generation_jobs_history
+        ON generation_jobs (submitted DESC, id DESC)
+    """)
+    db.exec_driver_sql("""
+        CREATE TABLE IF NOT EXISTS generation_recipients (
+            email TEXT PRIMARY KEY
+        )
+    """)
+    if postgres:
+        # Supabase exposes public-schema tables to the Data API by default.
+        for table in ('generation_jobs', 'generation_recipients'):
+            db.exec_driver_sql(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+
+
 def init_db():
     db = get_db()
     is_sqlite = db.dialect.name == 'sqlite'
@@ -210,6 +251,8 @@ def init_db():
             
             # exec_driver_sql allows raw SQL strings
             db.exec_driver_sql(ddl)
+
+        init_generation_tables(db)
 
         # ── 1b) Ensure surgeons table has required columns/constraints ──
         # Add columns if they are missing

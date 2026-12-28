@@ -13,7 +13,7 @@ def create_app():
         os.environ["SECRET_KEY"] = Path(__file__).with_name(".session-key").read_text(encoding="ascii")
 
     from app import create_app as create_scheduler_app
-    from helper import ENGINE
+    from helper import ENGINE, init_generation_tables
 
     app = create_scheduler_app()
     # Cloud Run's default request timeout is five minutes. Include data loading
@@ -23,6 +23,21 @@ def create_app():
     app.config["SOLVE_SEARCH_WORKERS"] = 2
     client = app.test_client()
     try:
+        # Add only the two private tables. Avoid full init_db (which also seeds
+        # shared settings) and keep public service available during an outage.
+        try:
+            with ENGINE.begin() as db:
+                if db.dialect.name == 'postgresql':
+                    db.exec_driver_sql("SET LOCAL lock_timeout = '3s'")
+                    db.exec_driver_sql("SET LOCAL statement_timeout = '8s'")
+                    ready = db.exec_driver_sql(
+                        "SELECT to_regclass('generation_jobs') IS NOT NULL "
+                        "AND to_regclass('generation_recipients') IS NOT NULL").scalar()
+                    if not ready:
+                        init_generation_tables(db)
+        except Exception as exc:
+            app.config['GENERATION_UNAVAILABLE'] = True
+            app.logger.error('Background queue initialization failed (%s)', type(exc).__name__)
         for path, marker in (
             ("/", b"<title>Saved Schedule for"),
             ("/availability", b'id="requestCalendar"'),

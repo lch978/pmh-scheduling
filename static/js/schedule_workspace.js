@@ -13,6 +13,7 @@
   let desktopTab = 'Balance';
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
   const levels = ['1A','1B','Urology','2A','2B','3','4'];
+  const initialQuery = new URLSearchParams(location.search);
   const selectedMonthParts = () => { const [year,month] = $('scheduleMonth').value.split('-').map(Number); return {year,month}; };
   const monthParts = () => state.context ? {year:Number(state.context.year),month:Number(state.context.month)} : selectedMonthParts();
   function restoreMonthInput() { if(state.context)$('scheduleMonth').value=`${state.context.year}-${String(state.context.month).padStart(2,'0')}`; }
@@ -313,6 +314,12 @@
   }
   function renderVersions() {
     const versions=state.context?.versions||[];
+    if (state.context) {
+      const current = versions.find(v => v.version === state.version);
+      const query = new URLSearchParams(monthParts());
+      if (current?.version_id) query.set('version_id', current.version_id);
+      history.replaceState(null, '', '?' + query);
+    }
     $('versionSelect').innerHTML='<option value="">New / unsaved schedule</option>'+versions.map(v=>`<option value="${esc(v.version)}"${String(v.version)===String(state.version)?' selected':''}>${esc(v.version_name||v.name||`Version ${v.version}`)}${v.published?' · Published':''}</option>`).join('');
     $('overwriteVersion').disabled=!state.version; if(!state.version)$('overwriteVersion').checked=false;
   }
@@ -518,7 +525,11 @@
     state.levelLocks.clear();
     const token=++state.contextToken;state.validationToken++;clearTimeout(state.validationTimer);state.context=null;state.reviewReady=false;availabilityControls();message('Loading month…');
     try {
-      const context=await api(`/api/scheduling/context?year=${parts.year}&month=${parts.month}`);
+      const query = new URLSearchParams(parts);
+      const requestedVersion = initialQuery.get('version_id');
+      if (requestedVersion) query.set('version_id', requestedVersion);
+      initialQuery.delete('version_id');
+      const context=await api('/api/scheduling/context?' + query);
       if(token!==state.contextToken)return;
       state.context={...context,year:parts.year,month:parts.month};state.accepted=new Set(context.accepted_exceptions||context.report?.accepted_exceptions||[]);state.schedule=normalize(context.schedule||{});state.locks=normalizeLocks(context.preassignments||{});state.levelLocks.clear();state.manual={};state.optimization=null;state.version=context.selected_version??context.version??null;
       const selected=(context.versions||[]).find(v=>String(v.version)===String(state.version));state.published=!!(selected?.published||context.published);state.revision++;
@@ -527,7 +538,7 @@
       $('surgeonFilter').innerHTML='<option value="">All surgeons</option>'+(context.surgeons||[]).map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
       if (phoneLayout.matches) activateTab('Roster');
       renderVersions();renderPrior();renderCredits();renderConstraints();renderRoster();setDirty(false);renderReport(context.report||{});message('');
-      history.replaceState(null,'',`?year=${parts.year}&month=${parts.month}`);availabilityControls();await validate();
+      availabilityControls();await validate();
     } catch(error) {
       if (token !== state.contextToken) return;
       message(error.message,'error');
@@ -552,13 +563,20 @@
       const selected=(state.context.versions||[]).find(v=>String(v.version)===String(version));state.published=!!data.published;$('versionName').value=data.name||selected?.version_name||selected?.name||'';$('overwriteVersion').checked=false;state.revision++;renderVersions();renderRoster();setDirty(false);await validate();
     }catch(error){if(token===state.contextToken){message(error.message,'error');$('versionSelect').value=state.version??'';}}finally{if(token===state.contextToken){state.busy=false;availabilityControls();}}
   }
-  async function generate() {
-    if(!state.context||state.busy)return;
+  function generationPayload(seconds) {
+    if(!state.context||state.busy||state.saving||state.levelLocks.size===levels.length)return;
     const priors=priorPayload(),missing=state.context.prior?.missing_dates||[];
     if(state.context.prior?.needs_confirmation&&!$('priorConfirmedEmpty').checked&&['m1','m2'].some(k=>(!missing.length||missing.includes(state.context.prior.dates?.[k]))&&!Object.keys(priors[k]).length)) {
+      $('backgroundDialog').close();
       if (phoneLayout.matches) showPhoneSetup(true);
       $('priorDetails').open=true;message('Review the previous month first: enter the missing calls or confirm those dates had no calls.','error');$('priorDetails').scrollIntoView({behavior:'smooth',block:'center'});return;
     }
+    return {...monthParts(), time_limit_seconds: Number(seconds), allow_empty: true,
+      preassignments: generationLocks(), prior_last_two: priors, confirmed_empty: $('priorConfirmedEmpty').checked};
+  }
+  async function generate() {
+    const payload = generationPayload($('solveSeconds').value);
+    if (!payload) return;
     if(state.dirty&&!window.confirm('Generate a new schedule? Locked assignments will stay; other unsaved assignments may change.'))return;
     const controller = new AbortController();
     state.generation = controller;
@@ -568,10 +586,7 @@
     $('solveProgress').hidden = false;
     $('solveStage').textContent = 'Starting generation…';
     try {
-      const job = await api('/start_solve', {
-        ...monthParts(), time_limit_seconds: Number($('solveSeconds').value), allow_empty: true,
-        preassignments: generationLocks(), prior_last_two: priors, confirmed_empty: $('priorConfirmedEmpty').checked,
-      }, {
+      const job = await api('/start_solve', payload, {
         signal: controller.signal,
         onProgress(progress) {
           if (!controller.signal.aborted) {
@@ -803,6 +818,8 @@
   });
   window.addEventListener('beforeunload',event=>{if(state.dirty||state.busy){event.preventDefault();event.returnValue='';}});
   phoneLayout.addEventListener('change', applyResponsiveLayout);
+  const background = window.setupBackgroundRuns({api, esc, generationPayload, monthLabel,
+    canGenerate: () => !!state.context && !state.busy && !state.saving && state.levelLocks.size < levels.length});
   applyResponsiveLayout();
-  loadMonth();
+  loadMonth().then(() => { if (initialQuery.get('history') === '1') background.open(); });
 })();
