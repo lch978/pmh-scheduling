@@ -16,18 +16,35 @@ REGION_FLAG = '--region=' + REGION
 LOCATION_FLAG = '--location=' + REGION
 
 
+def lookup_failure(args, stderr):
+    """Give Cloud Shell users a safe next step without echoing command output."""
+    command = ' '.join(args[:3])
+    if re.search(r'PERMISSION_DENIED|permission .*denied|forbidden|\b403\b', stderr, re.I):
+        return ('PERMISSION_DENIED', f'Check that your Google account can run {command} in {PROJECT}.')
+    if re.search(r'UNAUTHENTICATED|active account|gcloud auth login|invalid_grant|\b401\b', stderr, re.I):
+        return ('UNAUTHENTICATED', 'Authorize Cloud Shell with the project owner account and retry.')
+    # The Run CLI converts its 404 into "Cannot find job [name]." rather
+    # than including the NOT_FOUND API status used by other gcloud commands.
+    if (re.search(r'NOT_FOUND|not found|could not be found|could not find', stderr, re.I)
+            or (args[:3] == ('run', 'jobs', 'describe') and f'Cannot find job [{args[3]}]' in stderr)
+            or re.search(r'Cannot find (?:service|revision)\b', stderr, re.I)):
+        return ('NOT_FOUND', f'Check the resource in {PROJECT}, region {REGION}.')
+    if re.search(r'INVALID_ARGUMENT|unrecognized arguments|invalid choice', stderr, re.I):
+        return ('INVALID_ARGUMENT', 'Check that Cloud Shell is using the current Google Cloud CLI.')
+    if 'ALREADY_EXISTS' in stderr:
+        return ('ALREADY_EXISTS', 'Review the existing resource before retrying.')
+    return ('CLI_ERROR', 'Check Cloud Shell authorization and connectivity, then retry.')
+
+
 def gcloud(*args, stdin=None, optional=False):
     result = subprocess.run(['gcloud', '--quiet', '--project=' + PROJECT, *args],
                             input=stdin, text=True, capture_output=True)
     if result.returncode:
-        if optional and ('NOT_FOUND' in result.stderr or 'not found' in result.stderr.lower()
-                         or 'could not be found' in result.stderr.lower() or 'could not find' in result.stderr.lower()):
+        code, hint = lookup_failure(args, result.stderr)
+        if optional and code == 'NOT_FOUND':
             return ''
         # Never print service descriptions, secret values or unfiltered CLI errors.
-        code = re.search(r'\b(PERMISSION_DENIED|NOT_FOUND|UNAUTHENTICATED|INVALID_ARGUMENT|ALREADY_EXISTS)\b',
-                         result.stderr)
-        problem = code.group() if code else 'check access, resources and CLI options'
-        raise SystemExit(f"Failed during gcloud {' '.join(args[:3])} ({problem}).")
+        raise SystemExit(f"Failed during gcloud {' '.join(args[:3])} ({code}). {hint}")
     return result.stdout.strip()
 
 
@@ -62,6 +79,7 @@ def main():
     existing = gcloud('run', 'jobs', 'describe', JOB, REGION_FLAG, '--format=json', optional=True)
     if existing and json.loads(existing)['metadata'].get('labels', {}).get('component') != 'pmh-generation':
         raise SystemExit('An unrelated job already uses the requested name.')
+    print('Found the existing scheduling worker.' if existing else 'First setup will create the scheduling worker.')
     sender = input('Gmail or Workspace sender address: ').strip()
     if not re.fullmatch(r'[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', sender):
         raise SystemExit('Invalid sender address.')
