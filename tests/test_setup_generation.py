@@ -32,6 +32,50 @@ class SetupGenerationTests(unittest.TestCase):
                     setup.gcloud(*self.lookup, optional=True)
                 self.assertNotIn('private-detail', str(error.exception))
 
+    def test_missing_resources_with_active_account_footer(self):
+        footer = (' This command is authenticated as admin@example.test which is the active '
+                  'account specified by the [core/account] property.')
+        for cmd in [('iam', 'service-accounts', 'describe'), ('tasks', 'queues', 'describe'),
+                    ('secrets', 'describe')]:
+            stderr = f"ERROR: (gcloud.{'.'.join(cmd)}) NOT_FOUND: Unknown resource." + footer
+            with self.subTest(cmd=cmd), patch.object(setup.subprocess, 'run',
+                    return_value=CompletedProcess([], 1, '', stderr)):
+                self.assertEqual(setup.gcloud(*cmd, 'example', optional=True), '')
+            for code in ('PERMISSION_DENIED', 'UNAUTHENTICATED'):
+                with self.subTest(cmd=cmd, code=code), patch.object(setup.subprocess, 'run',
+                        return_value=CompletedProcess([], 1, '', code + ': access failed.' + footer)):
+                    with self.assertRaisesRegex(SystemExit, code):
+                        setup.gcloud(*cmd, 'example', optional=True)
+
+    def test_setup_prepares_cloud_resources_before_requesting_a_password(self):
+        calls = []
+        def fake(*args, **kwargs):
+            calls.append(args[:3])
+            if args[:3] == ('run','services','describe'):
+                return json.dumps({'status': {'latestReadyRevisionName': 'rev'},
+                                   'spec': {'template': {'spec': {'containers': [{}]}}}})
+            if args[:3] == ('run','revisions','describe'):
+                return 'test/image@sha256:abc'
+            if args[:3] == ('secrets','versions','add'):
+                self.assertEqual(kwargs['stdin'], 'x' * 16)
+                return 'projects/test/secrets/test/versions/1'
+            return ''
+
+        def hidden_prompt(prompt):
+            self.assertIn(('iam','service-accounts','create'), calls)
+            self.assertIn(('tasks','queues','create'), calls)
+            self.assertIn(('secrets','add-iam-policy-binding','pmh-generation-gmail'), calls)
+            self.assertNotIn(('secrets','versions','add'), calls)
+            return 'x' * 16
+
+        with patch.object(setup.sys.stdin, 'isatty', return_value=True), \
+                patch.object(setup, 'gcloud', side_effect=fake), patch.object(setup.time, 'sleep'), \
+                patch.object(setup, 'getpass', side_effect=hidden_prompt) as prompt, \
+                patch('builtins.input', return_value='sender@example.test'), patch('builtins.print'):
+            setup.main()
+            prompt.assert_called_once()
+            self.assertEqual(calls[-1], ('run','services','update'))
+
     def test_first_setup_reaches_sender_prompt_and_preserves_unrelated_jobs(self):
         service = {'status': {'latestReadyRevisionName': 'test-revision'},
                    'spec': {'template': {'spec': {'containers': [{}]}}}}

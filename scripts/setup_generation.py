@@ -1,10 +1,11 @@
 """Run in the project owner's Google Cloud Shell. No third-party Python packages needed."""
-from getpass import getpass
+from getpass import getpass, GetPassWarning
 import json
 import re
 import subprocess
 import sys
 import time
+import warnings
 
 PROJECT = 'adept-fx-439413-b8'
 REGION = 'asia-east1'
@@ -21,7 +22,10 @@ def lookup_failure(args, stderr):
     command = ' '.join(args[:3])
     if re.search(r'PERMISSION_DENIED|permission .*denied|forbidden|\b403\b', stderr, re.I):
         return ('PERMISSION_DENIED', f'Check that your Google account can run {command} in {PROJECT}.')
-    if re.search(r'UNAUTHENTICATED|active account|gcloud auth login|invalid_grant|\b401\b', stderr, re.I):
+    # gcloud also appends "which is the active account ..." to authenticated
+    # 404 responses. Only an explicit authentication failure should stop setup.
+    if re.search(r'\bUNAUTHENTICATED\b|do not currently have an active account|no active account'
+                 r'|invalid_grant|\b401\b|reauthentication (?:is )?(?:required|needed)', stderr, re.I):
         return ('UNAUTHENTICATED', 'Authorize Cloud Shell with the project owner account and retry.')
     # The Run CLI converts its 404 into "Cannot find job [name]." rather
     # than including the NOT_FOUND API status used by other gcloud commands.
@@ -57,9 +61,12 @@ def ensure_account(name):
     return address
 
 
-def store_secret(name, value):
+def ensure_secret(name):
     if not gcloud('secrets', 'describe', name, '--format=value(name)', optional=True):
         gcloud('secrets', 'create', name, '--replication-policy=automatic')
+
+
+def store_secret(name, value):
     version = gcloud('secrets', 'versions', 'add', name, '--data-file=-', '--format=value(name)', stdin=value)
     return name + ':' + version.rsplit('/', 1)[-1]
 
@@ -83,9 +90,6 @@ def main():
     sender = input('Gmail or Workspace sender address: ').strip()
     if not re.fullmatch(r'[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', sender):
         raise SystemExit('Invalid sender address.')
-    password = getpass('16-character Google app password (hidden): ').replace(' ', '')
-    if not re.fullmatch(r'[a-zA-Z0-9]{16}', password):
-        raise SystemExit('Create a Google app password at https://myaccount.google.com/apppasswords')
     print('Preparing the queue and scoped worker identities…')
     gcloud('services', 'enable', 'cloudtasks.googleapis.com', 'secretmanager.googleapis.com',
            'run.googleapis.com', 'iam.googleapis.com')
@@ -98,19 +102,31 @@ def main():
            '--member=serviceAccount:' + web, '--role=roles/cloudtasks.enqueuer')
     gcloud('iam', 'service-accounts', 'add-iam-policy-binding', dispatcher,
            '--member=serviceAccount:' + web, '--role=roles/iam.serviceAccountUser')
-    print('Storing the app password in Secret Manager…')
-    secrets = {'SCHEDULE_SMTP_PASSWORD': store_secret('pmh-generation-gmail', password)}
-    del password
+    gmail_secret = 'pmh-generation-gmail'
+    ensure_secret(gmail_secret)
+    secrets = {}
     # With no DATABASE_URL override the same private image supplies the database.
     if db:
         if 'valueFrom' in db:
             ref = db['valueFrom']['secretKeyRef']
             secrets['DATABASE_URL'] = ref['name'] + ':' + ref['key']
         else:
+            ensure_secret('pmh-generation-db')
             secrets['DATABASE_URL'] = store_secret('pmh-generation-db', db['value'])
-    for binding in secrets.values():
+    for binding in [gmail_secret, *secrets.values()]:
         gcloud('secrets', 'add-iam-policy-binding', binding.split(':')[0],
                '--member=serviceAccount:' + worker, '--role=roles/secretmanager.secretAccessor')
+    print('Cloud resources prepared. Enter the Google app password only at the hidden prompt below.')
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', GetPassWarning)
+        try:
+            password = getpass('16-character Google app password (hidden): ').replace(' ', '')
+        except GetPassWarning:
+            raise SystemExit('Hidden input is unavailable. Retry in an interactive Cloud Shell terminal.') from None
+    if not re.fullmatch(r'[a-zA-Z0-9]{16}', password):
+        raise SystemExit('Create a Google app password at https://myaccount.google.com/apppasswords')
+    secrets['SCHEDULE_SMTP_PASSWORD'] = store_secret(gmail_secret, password)
+    del password
     print('Deploying the worker from the web service’s image…')
     gcloud('run', 'jobs', 'deploy', JOB, REGION_FLAG, '--image=' + image, '--service-account=' + worker,
            '--tasks=1', '--cpu=2', '--memory=2Gi', '--task-timeout=40m', '--max-retries=1',
