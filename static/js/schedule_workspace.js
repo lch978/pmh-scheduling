@@ -45,7 +45,17 @@
   }
   async function api(url,body,{onProgress, ...options}={}) {
     const accept = onProgress ? 'application/x-ndjson' : 'application/json';
-    const response=await fetch(url,{credentials:'same-origin',...options,method:body===undefined?'GET':'POST',headers:{Accept:accept,...(body===undefined?{}:{'Content-Type':'application/json','X-CSRFToken':csrf}),...(options.headers||{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+    const multipart = body instanceof FormData;
+    const headers = {Accept:accept, ...options.headers};
+    if (body !== undefined) {
+      headers['X-CSRFToken'] = csrf;
+      if (!multipart) headers['Content-Type'] = 'application/json';
+    }
+    const response = await fetch(url, {
+      credentials:'same-origin', ...options, method:body===undefined?'GET':'POST',
+      headers, body:multipart ? body : JSON.stringify(body),
+    });
+    if (multipart && response.status === 413) throw new Error('The file is too large. Upload just one month of calls.');
     const type=response.headers.get('content-type')||'';
     if (onProgress && response.ok && type.includes('application/x-ndjson')) return readGeneration(response, onProgress);
     if(!type.includes('application/json')) throw new Error(response.redirected?'Your administrator session has expired. Sign in again, then reload this page.':'The server did not return a valid response. Your changes have not been saved.');
@@ -101,7 +111,7 @@
   function setDirty(dirty=true) { state.dirty=dirty; $('scheduleStatus').textContent=dirty?'Unsaved':state.published?'Published':state.version?'Draft':'New'; $('scheduleStatus').className=`sw-chip ${dirty?'warn':state.published?'good':''}`; $('saveStatus').textContent=dirty?'Unsaved changes':state.version?`${state.published?'Published':'Saved'} version ${state.version}`:'New schedule'; }
   function availabilityControls() {
     const disabled=!state.context||state.busy||state.saving;
-    ['generateButton','saveDraftButton','publishButton','versionSelect','savePriorButton','clearLocksButton','saveCreditsButton','exportExcelButton','exportRequestsButton'].forEach(id=>{$(id).disabled=disabled;});
+    ['generateButton','importButton','saveDraftButton','publishButton','versionSelect','savePriorButton','clearLocksButton','saveCreditsButton','exportExcelButton','exportRequestsButton'].forEach(id=>{$(id).disabled=disabled;});
     const chooseMonth = !state.busy && !state.saving && (state.context || root.classList.contains('sw-month-error'));
     $('scheduleMonth').disabled = !chooseMonth;
     $('loadMonthButton').disabled = !chooseMonth;
@@ -550,6 +560,98 @@
       }
     }
   }
+  const importDialog = $('importDialog');
+  let importRequest = null;
+  let preview = null;
+
+  function clearImport() {
+    importRequest?.abort();
+    importRequest = null;
+    preview = null;
+    $('applyImport').disabled = true;
+    $('importPreview').hidden = true;
+    $('importPreview').replaceChildren();
+    $('importStatus').textContent = '';
+    $('importStatus').className = '';
+  }
+  $('importButton').addEventListener('click', () => {
+    const selected = selectedMonthParts();
+    if (selected.year !== state.context.year || selected.month !== state.context.month) {
+      message('Choose Open month before importing a call list for the selected month.', 'error');
+      return;
+    }
+    $('importTitle').textContent = `Import call list · ${monthLabel()}`;
+    $('importTemplate').href = $('importTemplate').dataset.url + '?' + new URLSearchParams(monthParts());
+    $('importNotice').textContent = (state.dirty ? 'Loading will replace your unsaved changes. ' : '') +
+      'This replaces the working roster. Saved versions stay unchanged. Review the schedule and choose Save draft to keep it.';
+    importDialog.showModal();
+  });
+  $('closeImport').onclick = $('cancelImport').onclick = () => importDialog.close();
+  importDialog.addEventListener('close', () => {
+    clearImport();
+    $('importFile').value = '';
+  });
+  $('importFile').addEventListener('change', async event => {
+    clearImport();
+    const file = event.target.files[0];
+    if (!file) return;
+    const controller = new AbortController();
+    importRequest = controller;
+    $('importStatus').textContent = 'Reading assignments…';
+    const form = new FormData();
+    for (const [key, value] of Object.entries(monthParts())) form.set(key, value);
+    form.set('file', file);
+    try {
+      const result = await api(event.target.dataset.url, form, {signal:controller.signal});
+      if (controller.signal.aborted) return;
+      const rows = state.context.days.map(day => {
+        const cells = levels.map(level => {
+          const id = result.schedule[day][level];
+          if (id != null && !surgeon(id)) throw new Error('The surgeon list has changed. Reopen the month and try again.');
+          return `<td>${id == null ? '—' : esc(surgeon(id).name)}</td>`;
+        });
+        return `<tr><th scope="row">${dateLabel(day)}</th>${cells.join('')}</tr>`;
+      });
+      const missing = state.context.days.length - result.dates;
+      $('importStatus').textContent = `${result.assignments} assignments · ${result.dates} of ${rows.length} dates in file.` +
+        (missing ? ' Missing dates will be blank.' : '') +
+        (result.missing_levels.length ? ` Missing columns will be blank (${result.missing_levels.join(', ')}).` : '');
+      $('importPreview').innerHTML = `<table aria-label="Imported call list"><thead><tr><th>Date</th>${levels.map(l => `<th>${l}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;
+      $('importPreview').hidden = false;
+      preview = result.schedule;
+      $('applyImport').disabled = false;
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      $('importStatus').className = 'error';
+      $('importStatus').textContent = error.message;
+    }
+  });
+  $('applyImport').addEventListener('click', () => {
+    if (!preview || state.busy || state.saving) return;
+    if (state.dirty && !window.confirm('Replace unsaved schedule changes with this call list?')) return;
+    state.schedule = preview;
+    importDialog.close();
+    state.version = null;
+    state.published = false;
+    state.levelLocks.clear();
+    state.locks = normalizeLocks(state.context.preassignments);
+    state.manual = {};
+    state.accepted.clear();
+    state.optimization = null;
+    $('versionName').value = `${monthLabel()} import`;
+    $('surgeonFilter').value = '';
+    renderVersions();
+    renderReport({});
+    if (phoneLayout.matches) {
+      activateTab('Roster');
+      showPhoneSetup(false);
+      phoneDay = state.context.days.find(day => levels.some(level => state.schedule[day][level]));
+    }
+    renderRoster();
+    changed();
+    message('Call list loaded. Review assignments and warnings, then choose Save draft to keep this version.', 'success');
+  });
+
   async function loadVersion(version) {
     if(state.busy||state.saving)return;
     if(state.dirty&&!window.confirm('Discard unsaved changes and load the selected version?')){$('versionSelect').value=state.version??'';return;}

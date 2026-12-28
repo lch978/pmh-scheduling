@@ -1,5 +1,7 @@
 **
 !requirements.txt
+!requirements-import.txt
+!call_list_import.py
 !app.py
 !cloud_run.py
 !helper.py

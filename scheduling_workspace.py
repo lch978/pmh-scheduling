@@ -5,6 +5,7 @@ Supabase database happen only through explicit authenticated save actions.
 """
 import calendar
 import datetime as dt
+from io import BytesIO
 import json
 from queue import Empty, SimpleQueue
 import re
@@ -14,11 +15,12 @@ import uuid
 from zoneinfo import ZoneInfo
 
 import holidays
-from flask import Response, current_app, flash, jsonify, redirect, render_template, request, url_for
+from flask import Response, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
 from sqlalchemy import text
 
 import helper as h
 import scheduling_rules as rules
+from call_list_import import read_call_list
 
 LEVELS = ['1A', '1B', 'Urology', '2A', '2B', '3', '4']
 
@@ -444,6 +446,42 @@ def register_scheduling_workspace(app, admin_required, solve_jobs):
             return jsonify(_public_context(_context(*_month(request.args), version_id=request.args.get('version_id'))))
         except ValueError as error:
             return jsonify(error=str(error)), 400
+
+    @app.get('/api/scheduling/import-template')
+    @admin_required
+    def scheduling_import_template():
+        from openpyxl import Workbook
+        from openpyxl.utils import get_column_letter
+
+        try:
+            year, month = _month(request.args)
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        book = Workbook()
+        sheet = book.active
+        sheet.title = 'Call Schedule'
+        sheet.append(['Date', *LEVELS])
+        sheet.freeze_panes = 'B2'
+        for column in range(1, len(LEVELS) + 2):
+            sheet.column_dimensions[get_column_letter(column)].width = 18
+        for day in _days(year, month):
+            sheet.append([dt.date.fromisoformat(day)])
+        output = BytesIO()
+        book.save(output)
+        output.seek(0)
+        return send_file(output, as_attachment=True, download_name=f'call-list-{year}-{month:02d}.xlsx')
+
+    @app.post('/api/scheduling/import')
+    @admin_required
+    def scheduling_import():
+        try:
+            year, month = _month(request.form)
+            surgeons = h.get_all_surgeons()
+            rows, count, missing = read_call_list(request.files.get('file'), year, month, surgeons)
+            schedule = _schedule_ids(rows, surgeons, year, month)
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        return jsonify(schedule=schedule, assignments=count, dates=len(rows), missing_levels=missing)
 
     @app.route('/api/scheduling/validate', methods=['POST'])
     @admin_required

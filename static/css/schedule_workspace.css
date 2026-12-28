@@ -11,6 +11,19 @@ body:has(.schedule-workspace) .desktop-sidebar a, body:has(.priorities-page) .de
 .sw-subtitle {font-size:13px;color:var(--color-text-muted);margin-top:7px;}
 .sw-actions {display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
 .sw-actions .btn {padding:11px 14px;border-radius:7px;font-size:12px;}
+#importDialog {width:min(800px,calc(100vw - 24px));color:var(--color-text);}
+#importDialog a {color:var(--color-primary);}
+#importFile {border:1px dashed var(--color-border-strong);background:var(--color-bg);padding:14px;}
+#importFile::file-selector-button {margin-right:12px;padding:8px 12px;border:1px solid var(--color-border-strong);border-radius:6px;background:white;cursor:pointer;}
+#importStatus {color:var(--color-heading);font-weight:600;overflow-wrap:anywhere;}
+#importStatus.error {color:var(--color-danger);}
+#importPreview {max-height:38dvh;overflow:auto;border:1px solid var(--color-border);border-radius:6px;margin-bottom:12px;}
+#importPreview table {width:100%;border-spacing:0;font-size:12px;text-align:left;white-space:nowrap;}
+#importPreview th,#importPreview td {padding:7px 9px;border-bottom:1px solid var(--color-border);}
+#importPreview th {position:sticky;top:0;background:var(--color-table-head);}
+#importPreview tbody th {left:0;top:auto;}
+#importPreview thead th:first-child {left:0;z-index:1;}
+@media(max-width:900px){.sw-header #backgroundButton {grid-column:auto;}}
 .sw-layout {display:grid;grid-template-columns:218px minmax(490px,1fr) 330px;gap:16px;align-items:start;}
 .sw-panel {background:var(--color-surface);border:1px solid var(--color-border);border-radius:11px;box-shadow:0 2px 4px #1e293b03;overflow:hidden;min-width:0;}
 .sw-setup {padding:17px;}

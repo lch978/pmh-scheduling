@@ -2,6 +2,8 @@
 FROM asia-east1-docker.pkg.dev/adept-fx-439413-b8/cloud-run-source-deploy/pmh-scheduling/pmh-scheduling-taiwan@sha256:84870ff21a294d8c6ed1ede584ff65d46c32ca15b2dd067ef7d86320cf262c5a
 
 WORKDIR /srv/pmh
+COPY requirements-import.txt .
+RUN python -m pip install --no-cache-dir -r requirements-import.txt
 COPY . .
 
 # Report which settings the previous image supplied, without logging their values.

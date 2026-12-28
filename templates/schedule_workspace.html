@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Scheduling Workspace{% endblock %}
 {% block head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/schedule_workspace.css', v='levels-1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/schedule_workspace.css', v='import-1') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/schedule_workspace_mobile.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/generation.css', v='1') }}">
 {% endblock %}
@@ -14,6 +14,7 @@
     <div class="sw-actions">
       <button type="button" id="generateButton" class="btn btn-primary" disabled>Generate schedule</button>
       <button type="button" id="phoneSetupButton" class="btn btn-ghost sw-phone-only" aria-controls="workspaceSetup" aria-expanded="false">Setup</button>
+      <button type="button" id="importButton" class="btn btn-ghost" aria-haspopup="dialog" disabled>Import call list</button>
       <button type="button" id="backgroundButton" class="btn btn-ghost" aria-haspopup="dialog">Background runs</button>
       <div class="sw-save-actions"><button type="button" id="saveDraftButton" class="btn btn-ghost" disabled>Save draft</button><button type="button" id="publishButton" class="btn btn-success" disabled>Review &amp; publish</button></div>
     </div>
@@ -96,6 +97,22 @@
   </div>
   <dialog id="publishDialog" class="sw-dialog" aria-labelledby="publishDialogTitle"><form method="dialog"><header><h2 id="publishDialogTitle">Publish this call list?</h2><button class="sw-icon-button" value="cancel" aria-label="Close publication review">×</button></header><p id="publishReviewText"></p><div id="publishReviewWarnings"></div><p class="sw-note">This updates the shared Supabase database and makes this version the public call list for the selected month.</p><footer><button class="btn btn-ghost" value="cancel">Keep reviewing</button><button class="btn btn-success" value="publish">Publish schedule</button></footer></form></dialog>
 </div>
+<dialog class="sw-dialog" id="importDialog" aria-labelledby="importTitle">
+  <header><h2 id="importTitle">Import call list</h2><button type="button" id="closeImport" class="sw-icon-button" aria-label="Close import">×</button></header>
+  <p>Use an Excel workbook or a PDF with selectable text. Include a Date column and surgeon names under 1A, 1B, Urology, 2A, 2B, 3 and 4.
+    <a id="importTemplate" data-url="{{ url_for('scheduling_import_template') }}">Download Excel template</a>
+  </p>
+  <label class="sw-field" for="importFile">Call list (.xlsx, .xls or .pdf)
+    <input id="importFile" class="form-control" type="file" accept=".xlsx,.xls,.pdf" data-url="{{ url_for('scheduling_import') }}">
+  </label>
+  <p id="importStatus" role="status" aria-live="polite"></p>
+  <div id="importPreview" tabindex="0" hidden></div>
+  <p id="importNotice"></p>
+  <footer>
+    <button type="button" class="btn btn-ghost" id="cancelImport">Cancel</button>
+    <button type="button" class="btn btn-primary" id="applyImport" disabled>Load into workspace</button>
+  </footer>
+</dialog>
 <dialog class="sw-dialog" id="versionDialog" aria-labelledby="versionTitle">
   <header><h2 id="versionTitle">Manage versions</h2><button class="sw-icon-button" id="closeVersions" type="button" aria-label="Close versions">×</button></header>
   <p>The published call list is protected. Deleting an open draft keeps its assignments in the workspace as unsaved edits.</p>
@@ -126,5 +143,5 @@
 </dialog>
 <script defer src="{{ url_for('static', filename='js/surgeon_picker.js', v='levels-1') }}"></script>
 <script defer src="{{ url_for('static', filename='js/generation.js', v='1') }}"></script>
-<script defer src="{{ url_for('static', filename='js/schedule_workspace.js', v='jobs-1') }}"></script>
+<script defer src="{{ url_for('static', filename='js/schedule_workspace.js', v='import-1') }}"></script>
 {% endblock %}

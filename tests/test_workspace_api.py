@@ -1,6 +1,7 @@
 """HTTP integration tests using synthetic surgeons and disposable SQLite only."""
 
 import contextlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -564,6 +565,71 @@ class WorkspaceApiTests(unittest.TestCase):
         response = self.client.post('/export_schedule', data={'csrf_token': self.csrf_token, 'year': self.year, 'month': self.month, 'schedule_json': json.dumps({self.first_day: {}})})
         self.assertEqual(response.status_code, 200)
         self.assertIn('Monthly Stats', load_workbook(BytesIO(response.data)).sheetnames)
+
+    def test_import_requires_admin_csrf_and_a_valid_file(self):
+        route = '/api/scheduling/import'
+        self.assertEqual(self.client.get(route + '-template?year=2027&month=2').status_code, 302)
+        denied = self.client.post(route, data=self.payload(csrf_token=self.get_token()))
+        self.assertEqual(denied.status_code, 302)
+        self.login()
+        self.assertEqual(self.client.post(route, data=self.payload()).status_code, 400)
+        with self.capture_writes() as writes:
+            for filename in ('broken.xlsx', 'broken.xls', 'broken.pdf', 'list.txt', ''):
+                response = self.client.post(route, data=self.payload(
+                    csrf_token=self.csrf_token, file=(BytesIO(b'invalid'), filename)))
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('error', response.get_json())
+            self.app.config['MAX_CONTENT_LENGTH'] = 1024
+            response = self.client.post(route, data=self.payload(csrf_token=self.csrf_token,
+                file=(BytesIO(b'x' * 1024), 'large.pdf')))
+            self.assertEqual(response.status_code, 413)
+        self.assertEqual(writes, [])
+
+    def test_import_template_and_export_round_trip_to_separate_draft(self):
+        from openpyxl import load_workbook
+        self.login()
+        published = self.post_json('/save_schedule_version', self.payload(
+            schedule={self.first_day: {'1A': 2}}, publish=True))
+        self.assertEqual(published.status_code, 200)
+        with self.capture_writes() as writes:
+            template = self.client.get('/api/scheduling/import-template?year=2027&month=2')
+            book = load_workbook(BytesIO(template.data))
+            sheet = book['Call Schedule']
+            self.assertEqual(sheet.max_row, 29)
+            self.assertEqual(sheet['A29'].value.date().isoformat(), '2027-02-28')
+            sheet['B2'] = ' primary  ONE '
+            sheet['C2'] = sheet['D2'] = 'Urology Caller'
+            sheet['H2'] = 'Fourth Caller'
+            filled = BytesIO()
+            book.save(filled)
+            filled.seek(0)
+            response = self.client.post('/api/scheduling/import', data=self.payload(
+                csrf_token=self.csrf_token, file=(filled, 'template.xlsx')))
+            self.assertEqual(response.status_code, 200)
+            preview = response.get_json()
+            self.assertEqual(preview['assignments'], 4)
+            self.assertEqual(preview['dates'], 28)
+            self.assertEqual(preview['missing_levels'], [])
+            self.assertEqual(preview['schedule'][self.first_day], {
+                '1A': 1, '1B': 7, 'Urology': 7, '2A': None, '2B': None, '3': None, '4': 6})
+            source = {self.first_day: {'1A': 'Primary One', '1B': 'Urology Caller',
+                                       'Urology': 'Urology Caller', '4': 'Fourth Caller'}}
+            export = self.client.post('/export_schedule', data=self.payload(
+                csrf_token=self.csrf_token, schedule_json=json.dumps(source)))
+            self.assertEqual(export.status_code, 200)
+            imported = self.client.post('/api/scheduling/import', data=self.payload(
+                file=(BytesIO(export.data), 'call_list.xlsx')), headers={'X-CSRFToken': self.csrf_token})
+            self.assertEqual(imported.get_json()['schedule'], preview['schedule'])
+        self.assertEqual(writes, [])
+        saved = self.post_json('/save_schedule_version', self.payload(
+            schedule=preview['schedule'], publish=False)).get_json()
+        self.assertFalse(saved['published'])
+        self.assertEqual(self.version_count(), 2)
+        loaded = self.client.get('/load_schedule_version?year=2027&month=2&version=2').get_json()
+        self.assertEqual(loaded['schedule'], preview['schedule'])
+        public = self.app.test_client().get('/saved_schedule?year=2027&month=2').get_data(as_text=True)
+        self.assertIn('Primary Two', public)
+        self.assertNotIn('Primary One', public)
 
     def test_validation_uses_submitted_locks_including_clearing_them(self):
         self.login()

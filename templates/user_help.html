@@ -81,6 +81,13 @@
     {% if session.get('is_admin_logged_in') %}
     <h2>Download the request matrix</h2>
     <p>Choose a month in <strong>Requests &amp; availability</strong> and click <strong>Download request matrix (Excel)</strong>. You can also download it from the scheduling workspace. The workbook shows all surgeons by team, level and name. U means unavailable, SL means study leave and N means no call. Automatic no-calls have a cell note.</p>
+    <h2>Import a monthly call list</h2>
+    <ol>
+      <li>Open the matching month in <a href="{{ url_for('schedule_workspace') }}">Scheduling Workspace</a> and choose <strong>Import call list</strong>. Download the Excel template there if needed.</li>
+      <li>Choose an Excel file (.xlsx or .xls) or a PDF with selectable text and aligned columns. For Excel, use the <strong>Call Schedule</strong> tab or the first sheet. Use plain values and the surgeon names in the directory.</li>
+      <li>Use one row per date with headings <strong>Date, 1A, 1B, Urology, 2A, 2B, 3, 4</strong>. Use YYYY-MM-DD, DD/MM/YYYY or day numbers for the open month. Leave unfilled duties blank.</li>
+      <li>Check the preview, especially PDF column alignment. <strong>Load into workspace</strong> replaces the working roster, including unsaved assignments. Missing dates and duties stay blank. Review warnings, make any corrections and choose <strong>Save draft</strong>. The public call list changes only when you publish.</li>
+    </ol>
     <h2>Create, edit and publish (administrators)</h2>
     <ol>
       <li>Open <a href="{{ url_for('schedule_workspace') }}">Scheduling Workspace</a>, choose a month and open a saved version or start a new schedule.</li>
