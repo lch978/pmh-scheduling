@@ -9,7 +9,6 @@ import threading, uuid
 from dateutil.parser import parse
 import os
 import io
-import pandas as pd
 from sqlalchemy import text
 from dotenv import load_dotenv
 from helper import *
@@ -83,6 +82,10 @@ def create_app(*, initialize_db=False):
     app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_CONTENT_LENGTH_BYTES", 2 * 1024 * 1024))
     # CSRF
     csrf = CSRFProtect(app)
+
+    @app.get("/healthz")
+    def healthz():
+        return "", 204, {"Cache-Control": "no-store"}
 
     load_dotenv()
     app.config['BASIC_AUTH_USERNAME'] = os.getenv('BASIC_AUTH_USERNAME')
@@ -787,6 +790,8 @@ def create_app(*, initialize_db=False):
         return result
 
     def schedule_workbook(year, month, schedule):
+        import pandas as pd
+
         # 2) Build schedule DataFrame
         df_sched = (
             pd.DataFrame.from_dict(schedule, orient='index')

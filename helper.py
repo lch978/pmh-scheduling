@@ -130,6 +130,49 @@ def init_generation_tables(db):
             db.exec_driver_sql(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
 
 
+def ensure_unique_availability(db):
+    """Upgrade legacy request rows once, keeping any removed automatic no-call."""
+    index = "uq_availability_surgeon_date_type"
+    if db.dialect.name == "postgresql":
+        def installed():
+            return db.execute(text("SELECT to_regclass(:name) IS NOT NULL"), {"name": index}).scalar_one()
+
+        if installed():
+            return
+        # Older revisions also lock the surgeon before editing override keys.
+        db.exec_driver_sql("LOCK TABLE surgeons IN EXCLUSIVE MODE")
+        db.exec_driver_sql("LOCK TABLE surgeon_availability IN SHARE ROW EXCLUSIVE MODE")
+        if installed():
+            return
+    else:
+        exists = text("SELECT 1 FROM sqlite_master WHERE type='index' AND name=:name")
+        if db.execute(exists, {"name": index}).scalar():
+            return
+        # Python's SQLite driver can defer BEGIN until the first write.
+        if not db.connection.driver_connection.in_transaction:
+            db.exec_driver_sql("BEGIN IMMEDIATE")
+        if db.execute(exists, {"name": index}).scalar():
+            return
+
+    duplicates = db.execute(text("""
+        SELECT id FROM (
+            SELECT a.id, ROW_NUMBER() OVER (
+                PARTITION BY a.surgeon_id, a.date, a.request_type
+                ORDER BY CASE WHEN c.key IS NULL THEN 1 ELSE 0 END, a.id
+            ) AS copy_number
+            FROM surgeon_availability a LEFT JOIN global_config c
+              ON c.key = :prefix || CAST(a.id AS TEXT)
+            WHERE a.surgeon_id IS NOT NULL AND a.date IS NOT NULL AND a.request_type IS NOT NULL
+        ) ranked WHERE copy_number > 1
+    """), {"prefix": AUTO_NO_CALL_REMOVED}).scalars().all()
+    if duplicates:
+        db.execute(text("DELETE FROM global_config WHERE key=:key"),
+                   [{"key": AUTO_NO_CALL_REMOVED + str(row_id)} for row_id in duplicates])
+        db.execute(text("DELETE FROM surgeon_availability WHERE id=:id"),
+                   [{"id": row_id} for row_id in duplicates])
+    db.exec_driver_sql(f"CREATE UNIQUE INDEX {index} ON surgeon_availability (surgeon_id, date, request_type)")
+
+
 def init_db():
     db = get_db()
     is_sqlite = db.dialect.name == 'sqlite'
@@ -253,6 +296,7 @@ def init_db():
             db.exec_driver_sql(ddl)
 
         init_generation_tables(db)
+        ensure_unique_availability(db)
 
         # ── 1b) Ensure surgeons table has required columns/constraints ──
         # Add columns if they are missing
@@ -931,27 +975,30 @@ def delete_availability_requests(db, surgeon_id, *, kind=None, start=None, end=N
     return db.execute(text("DELETE FROM surgeon_availability WHERE " + where), params).rowcount
 
 
-def get_availability_requests(include_derived=True, *, surgeon_id=None):
-    """Read explicit requests and derive preceding-day no-call requests in memory.
-
-    Explicit requests remain independent of derived requests. Reading the full request
-    window ensures leave on the first of a month protects the preceding month-end.
-    """
-    db = get_db()
+def availability_rows(db, *, surgeon_id=None, window=None):
+    """Read one snapshot for the displayed month and/or a surgeon's complete editor."""
     query = (
-        "SELECT a.surgeon_id, a.request_type, a.date, c.key IS NOT NULL AS skip_pre_leave_no_call "
+        "SELECT a.id, a.surgeon_id, a.request_type, a.date, c.key IS NOT NULL AS skip_pre_leave_no_call "
         "FROM surgeon_availability a LEFT JOIN global_config c "
         "ON c.key = :prefix || CAST(a.id AS TEXT)"
     )
     params = {"prefix": AUTO_NO_CALL_REMOVED}
+    conditions = []
     if surgeon_id is not None:
-        query += " WHERE a.surgeon_id=:sid"
+        conditions.append("a.surgeon_id=:sid")
         params["sid"] = surgeon_id
-    result = db.execute(text(query), params)
-    rows = result.fetchall()
+    if window is not None:
+        # A leave on the exclusive end date can affect the last day in view.
+        conditions.append("a.date BETWEEN :start AND :end")
+        params.update(start=window[0], end=window[1])
+    if conditions:
+        query += " WHERE " + " OR ".join(conditions)
+    return db.execute(text(query + " ORDER BY a.id"), params).mappings().all()
+
+
+def availability_from_rows(rows, include_derived=True):
     requests = {}
-    for row in rows:
-        mapping = row._mapping
+    for mapping in rows:
         sid = int(mapping['surgeon_id'])
         item = {'date': mapping['date'], 'request_type': mapping['request_type']}
         if mapping.get('skip_pre_leave_no_call'):
@@ -961,6 +1008,10 @@ def get_availability_requests(include_derived=True, *, surgeon_id=None):
         from scheduling_rules import derive_no_call_requests
         return derive_no_call_requests(requests)
     return requests
+
+
+def get_availability_requests(include_derived=True, *, surgeon_id=None):
+    return availability_from_rows(availability_rows(get_db(), surgeon_id=surgeon_id), include_derived)
 
 
 BLOCKING_REQUEST_TYPES = ("unavailable", "study_leave", "no_call")
@@ -1019,7 +1070,8 @@ def build_monthly_cohort_display(year: int, month: int, schedule=None, surgeons=
             "groups": groups, "cards": cards}
 
 
-def build_cohort_availability_calendar(start_date: datetime.date, end_date: datetime.date, surgeons: list | None = None):
+def build_cohort_availability_calendar(start_date: datetime.date, end_date: datetime.date,
+                                      surgeons: list | None = None, *, availability=None):
     """
     Build day-level availability by G1/G2/G3/G4 cohorts for [start_date, end_date).
     """
@@ -1031,7 +1083,8 @@ def build_cohort_availability_calendar(start_date: datetime.date, end_date: date
     if surgeons is None:
         surgeons = get_all_surgeons()
     cohorts = get_g1_g4_cohorts(surgeons=surgeons)
-    availability = get_availability_requests()
+    if availability is None:
+        availability = get_availability_requests()
 
     blocked_by_sid = {}
     for surgeon in surgeons:

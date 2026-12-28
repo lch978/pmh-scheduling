@@ -13,7 +13,7 @@ def create_app():
         os.environ["SECRET_KEY"] = Path(__file__).with_name(".session-key").read_text(encoding="ascii")
 
     from app import create_app as create_scheduler_app
-    from helper import ENGINE, init_generation_tables
+    from helper import ENGINE, ensure_unique_availability, init_generation_tables
 
     app = create_scheduler_app()
     # Cloud Run's default request timeout is five minutes. Include data loading
@@ -23,6 +23,11 @@ def create_app():
     app.config["SOLVE_SEARCH_WORKERS"] = 2
     client = app.test_client()
     try:
+        with ENGINE.begin() as db:
+            if db.dialect.name == 'postgresql':
+                db.exec_driver_sql("SET LOCAL lock_timeout = '3s'")
+                db.exec_driver_sql("SET LOCAL statement_timeout = '12s'")
+            ensure_unique_availability(db)
         # Add only the two private tables. Avoid full init_db (which also seeds
         # shared settings) and keep public service available during an outage.
         try:

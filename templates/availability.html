@@ -107,6 +107,10 @@
       <p class="rq-calendar-hint">Select days or enter a date range. Tap an availability count to see who is available.</p>
       <div class="rq-weekdays" aria-hidden="true">{% for day in ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'] %}<span>{{ day }}</span>{% endfor %}</div>
       <div class="rq-month-grid" id="rqMonthGrid"></div>
+      <div class="rq-edit-notice" id="rqEditNotice" tabindex="-1" role="alert" hidden>
+        <p class="rq-error" id="rqEditMessage"></p>
+        <button type="button" id="rqReviewEdits" class="btn btn-ghost btn-sm" hidden>Use updated requests</button>
+      </div>
       <footer class="rq-calendar-footer">
         <div class="rq-legend" aria-label="Calendar legend">
           {% for kind, label in request_labels.items() %}<span><i class="rq-swatch rq-{{ kind }}"></i>{{ label }}</span>{% endfor %}
@@ -167,5 +171,5 @@
   </dialog>
 </main>
 <script id="requestCalendarState" type="application/json">{{ calendar_state | tojson }}</script>
-<script defer src="{{ url_for('static', filename='js/request_calendar.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/request_calendar.js', v='2') }}"></script>
 {% endblock %}

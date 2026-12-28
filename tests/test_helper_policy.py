@@ -2,7 +2,6 @@
 import datetime
 import os
 import unittest
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from sqlalchemy import create_engine
 
@@ -128,16 +127,17 @@ class MonthlyCountsTests(unittest.TestCase):
         self.assertEqual(credits[1], 0)
 
     def test_availability_derives_cross_year_no_call_without_removing_explicit_request(self):
-        rows = [SimpleNamespace(_mapping={"surgeon_id": 1, "request_type": "study_leave", "date": "2027-01-01"}),
-                SimpleNamespace(_mapping={"surgeon_id": 1, "request_type": "no_call", "date": "2026-12-31"})]
+        rows = [{"surgeon_id": 1, "request_type": "study_leave", "date": "2027-01-01"},
+                {"surgeon_id": 1, "request_type": "no_call", "date": "2026-12-31"}]
         db = Mock()
-        db.execute.return_value.fetchall.return_value = rows
+        result = db.execute.return_value.mappings.return_value
+        result.all.return_value = rows
         with patch.object(helper, "get_db", return_value=db):
             requests = helper.get_availability_requests()
             explicit = helper.get_availability_requests(include_derived=False)
-            db.execute.return_value.fetchall.return_value = rows[1:]
+            result.all.return_value = rows[1:]
             after_leave_removed = helper.get_availability_requests()
-            db.execute.return_value.fetchall.return_value = rows[:1]
+            result.all.return_value = rows[:1]
             automatic_only = helper.get_availability_requests()
         day_requests = [r for r in requests[1] if r["date"] == "2026-12-31"]
         self.assertEqual(len(day_requests), 1)

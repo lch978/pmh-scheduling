@@ -15,7 +15,13 @@
     inputError: '',
     availability: null,
     loading: null,
-    submitting: false,
+    etag: null,
+    refreshTimer: null,
+    versions: initial.versions,
+    addBase: null,
+    removeBase: null,
+    conflict: null,
+    savingAction: null,
   };
   const dayMs = 86400000;
   const fromDate = value => new Date(`${value}T00:00:00Z`);
@@ -24,12 +30,20 @@
   const dayFormat = new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short', timeZone: 'UTC'});
   const fullDayFormat = new Intl.DateTimeFormat('en-GB', {weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'});
   const monthFormat = new Intl.DateTimeFormat('en-GB', {month: 'long', year: 'numeric', timeZone: 'UTC'});
-  const saved = Object.entries(initial.events).flatMap(([kind, ranges]) => ranges.map(range => ({kind, ...range})));
+  let saved = [];
+  let automaticEntries = [];
   const automatic = new Map();
-  for (const entry of initial.automatic) {
-    if (!automatic.has(entry.date)) automatic.set(entry.date, []);
-    automatic.get(entry.date).push(entry);
+  function setPersonalRequests(personal) {
+    saved = Object.entries(personal.events).flatMap(([kind, ranges]) => ranges.map(range => ({kind, ...range})));
+    automaticEntries = personal.automatic;
+    automatic.clear();
+    for (const entry of automaticEntries) {
+      if (!automatic.has(entry.date)) automatic.set(entry.date, []);
+      automatic.get(entry.date).push(entry);
+    }
+    state.versions = personal.versions;
   }
+  setPersonalRequests(initial);
 
   function moveMonth(month, offset) {
     const first = monthDate(month);
@@ -186,7 +200,8 @@
     const error = state.inputError || (closedDay ? `Requests for ${monthFormat.format(fromDate(closedDay))} are closed. Change the selected dates.` : '');
     $('rqRequestError').textContent = error;
     $('rqRequestError').hidden = !error;
-    $('rqSubmit').disabled = !initial.surgeonId || !count || Boolean(error) || state.submitting;
+    $('rqSubmit').disabled = !initial.surgeonId || !count || Boolean(error || state.savingAction || state.conflict);
+    $('rqSubmit').textContent = state.savingAction === 'add' ? 'Submitting…' : 'Submit request';
 
     const autoDays = [...draftAutomatic].sort();
     $('rqAutoPreview').hidden = !autoDays.length;
@@ -227,6 +242,7 @@
   function replaceDates(days) {
     state.inputError = '';
     state.dates = new Set(days);
+    state.addBase = state.dates.size ? (state.addBase || state.versions) : null;
     setDateInputs();
     refresh();
   }
@@ -236,7 +252,7 @@
     const end = `${moveMonth(state.month, 1)}-01`;
     const ranges = saved.filter(range => range.end >= first && range.start < end);
     // Include a month-end no-call in both months so it can be removed beside its leave.
-    for (const entry of initial.automatic) {
+    for (const entry of automaticEntries) {
       if (entry.source_date < first || entry.date >= end) continue;
       if (savedOn(entry.date).some(range => range.kind !== 'no_call')) continue;
       ranges.push({kind: 'automatic', start: entry.date, end: entry.date,
@@ -274,6 +290,13 @@
     }));
   }
 
+  function syncRemoveButton() {
+    const checked = $('rqSavedList').querySelector(':checked');
+    state.removeBase = checked ? (state.removeBase || state.versions) : null;
+    $('rqRemove').disabled = !checked || Boolean(state.savingAction || state.conflict);
+    $('rqRemove').textContent = state.savingAction === 'remove' ? 'Removing…' : 'Remove selected';
+  }
+
   function syncView() {
     const [year, month] = state.month.split('-').map(Number);
     for (const id of ['rqRequestForm', 'rqDeleteForm', 'rqSurgeonForm', 'rqExportForm']) {
@@ -292,30 +315,56 @@
     window.history.replaceState(null, '', url);
   }
 
+  function scheduleRefresh() {
+    clearTimeout(state.refreshTimer);
+    if (!document.hidden) {
+      state.refreshTimer = setTimeout(loadAvailability, 60000 + Math.random() * 5000);
+    }
+  }
+
   async function loadAvailability() {
-    state.loading?.abort();
+    if (document.hidden || state.loading || state.savingAction) return;
+    clearTimeout(state.refreshTimer);
     const controller = new AbortController();
     state.loading = controller;
-    state.availability = null;
     $('rqRetry').hidden = true;
-    $('rqAvailabilityStatus').textContent = 'Loading availability…';
-    refresh();
+    if (!state.availability) $('rqAvailabilityStatus').textContent = 'Loading availability…';
     const first = `${state.month}-01`;
     const url = new URL(page.dataset.calendarUrl, window.location.origin);
     url.searchParams.set('start', first === '0001-01-01' ? first : relativeDay(first, -1));
     url.searchParams.set('end', `${moveMonth(state.month, 1)}-01`);
+    if (initial.surgeonId) url.searchParams.set('surgeon_id', initial.surgeonId);
     try {
-      const response = await fetch(url, {signal: controller.signal});
-      if (!response.ok) throw new Error('Availability request failed');
-      const result = await response.json();
+      const response = await fetch(url, {
+        signal: controller.signal, cache: 'no-store',
+        headers: state.etag ? {'If-None-Match': state.etag} : {},
+      });
+      if (!response.ok && response.status !== 304) throw new Error('Availability request failed');
+      const result = response.status === 304 ? null : await response.json();
       if (state.loading !== controller) return;
-      state.availability = result;
+      if (result) {
+        state.availability = result;
+        state.etag = response.headers.get('ETag');
+        if (result.selected && JSON.stringify(result.selected.versions) !== JSON.stringify(state.versions)) {
+          setPersonalRequests(result.selected);
+          // Keep the exact ranges the user checked until the edit is finished.
+          if (!state.removeBase) updateSavedList();
+        }
+        refresh();
+        if ($('rqDayDialog').open) showDay($('rqDayDialog').dataset.day);
+      }
       $('rqAvailabilityStatus').textContent = '';
-      refresh();
+      if (state.conflict) $('rqReviewEdits').hidden = false;
     } catch (error) {
       if (controller.signal.aborted || state.loading !== controller) return;
-      $('rqAvailabilityStatus').textContent = 'Could not load availability.';
+      $('rqAvailabilityStatus').textContent = state.availability
+        ? 'Refresh failed. Showing the last available calendar.' : 'Could not load availability.';
       $('rqRetry').hidden = false;
+    } finally {
+      if (state.loading === controller) {
+        state.loading = null;
+        scheduleRefresh();
+      }
     }
   }
 
@@ -325,12 +374,18 @@
       return;
     }
     state.month = value;
+    state.loading?.abort();
+    state.loading = null;
+    state.etag = null;
+    state.availability = null;
+    state.removeBase = null;
     $('rqMonth').value = value;
     $('rqPrev').disabled = value === '0001-01';
     $('rqNext').disabled = value === '9999-11';
     syncView();
     buildCalendar();
     updateSavedList();
+    refresh();
     loadAvailability();
   }
 
@@ -346,6 +401,7 @@
     const days = start && end ? dateRange(start, end) : [];
     if (!days) {
       state.dates.clear();
+      state.addBase = null;
       state.inputError = end < start ? 'Through must be on or after From.' : 'Choose a shorter date range.';
       refresh();
       return;
@@ -377,7 +433,8 @@
     if (automaticDraft().has(day)) ownNotes.push('Draft automatic no call');
     $('rqDayRequests').hidden = !ownNotes.length;
     $('rqDayRequests').textContent = ownNotes.join(' · ');
-    $('rqDayDialog').showModal();
+    $('rqDayDialog').dataset.day = day;
+    if (!$('rqDayDialog').open) $('rqDayDialog').showModal();
   }
 
   function switchPanel(savedPanel) {
@@ -438,32 +495,87 @@
     state.rangeAnchor = date;
     replaceDates(days);
   });
-  $('rqRequestForm').addEventListener('submit', event => {
-    if ($('rqSubmit').disabled) {
-      event.preventDefault();
-      return;
+  async function saveEdit(form, action, expected) {
+    if (state.savingAction || state.conflict) return;
+    state.loading?.abort();
+    state.loading = null;
+    state.savingAction = action;
+    $('rqEditNotice').hidden = true;
+    refresh();
+    syncRemoveButton();
+    const data = new FormData(form);
+    data.set('expected_versions', JSON.stringify(expected));
+    let navigating = false;
+    try {
+      const response = await fetch(form.action, {method: 'POST', body: data, headers: {Accept: 'application/json'}});
+      if (!response.headers.get('Content-Type')?.includes('application/json')) {
+        throw new Error('The server could not confirm this edit. Refresh the calendar before retrying.');
+      }
+      const result = await response.json();
+      if (response.status === 409) {
+        state.conflict = action;
+        $('rqReviewEdits').hidden = true;
+        throw new Error(result.error + (action === 'remove'
+          ? ' Review the updated calendar and select the requests to remove again.'
+          : ' Your selected dates are kept. Review the updated calendar before submitting again.'));
+      }
+      if (!response.ok || !result.location) throw new Error(result.error || 'Could not confirm this edit.');
+      window.location.assign(result.location);
+      navigating = true;
+    } catch (error) {
+      $('rqEditMessage').textContent = error instanceof TypeError
+        ? 'Connection interrupted. Check the refreshed calendar before retrying.' : error.message;
+      $('rqEditNotice').hidden = false;
+      $('rqEditNotice').focus();
+    } finally {
+      if (!navigating) {
+        state.savingAction = null;
+        refresh();
+        syncRemoveButton();
+        loadAvailability();
+      }
     }
-    state.submitting = true;
-    $('rqSubmit').disabled = true;
-    $('rqSubmit').textContent = 'Submitting…';
+  }
+  $('rqReviewEdits').addEventListener('click', () => {
+    if (state.conflict === 'remove') {
+      state.removeBase = null;
+      updateSavedList();
+    } else if (state.conflict === 'add') {
+      state.addBase = state.dates.size ? state.versions : null;
+    }
+    state.conflict = null;
+    $('rqEditNotice').hidden = true;
+    $('rqReviewEdits').hidden = true;
+    syncRemoveButton();
+    refresh();
+  });
+  $('rqRequestForm').addEventListener('submit', event => {
+    event.preventDefault();
+    if (!$('rqSubmit').disabled) saveEdit(event.target, 'add', state.addBase);
   });
   $('rqDeleteForm').addEventListener('change', () => {
-    $('rqRemove').disabled = !$('rqSavedList').querySelector(':checked');
+    syncRemoveButton();
+    if (!state.removeBase) updateSavedList();
   });
   $('rqDeleteForm').addEventListener('submit', event => {
+    event.preventDefault();
     const ranges = [...$('rqSavedList').querySelectorAll(':checked')].map(input => JSON.parse(input.value));
     if (!ranges.length || !window.confirm(`Remove ${ranges.length} selected ${ranges.length === 1 ? 'request' : 'requests'}?`)) {
-      event.preventDefault();
       return;
     }
     $('rqDeleteRequests').value = JSON.stringify(ranges);
-    $('rqRemove').disabled = true;
+    saveEdit(event.target, 'remove', state.removeBase);
   });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearTimeout(state.refreshTimer);
+    else loadAvailability();
+  });
+  window.addEventListener('focus', loadAvailability);
   window.addEventListener('pageshow', event => {
     if (!event.persisted) return;
-    state.submitting = false;
-    $('rqSubmit').textContent = 'Submit request';
-    $('rqRemove').disabled = !$('rqSavedList').querySelector(':checked');
+    state.savingAction = null;
+    syncRemoveButton();
+    refresh();
     loadAvailability();
   });
   showMonth(state.month);

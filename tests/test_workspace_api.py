@@ -427,6 +427,7 @@ class WorkspaceApiTests(unittest.TestCase):
         self.insert_leave_and_independent_no_call()
         response = self.client.post("/delete_availability", data={
             "surgeon_id": 1, "csrf_token": self.csrf_token,
+            "expected_versions": json.dumps(self.availability_context()["calendar_state"]["versions"]),
             "delete_requests": json.dumps([{"reqType": "unavailable", "start": "2027-02-01", "end": "2027-02-01"}]),
         })
         self.assertEqual(response.status_code, 302)
@@ -444,6 +445,7 @@ class WorkspaceApiTests(unittest.TestCase):
         self.insert_leave_and_independent_no_call()
         response = self.client.post("/delete_availability", data={
             "surgeon_id": 1, "csrf_token": self.csrf_token,
+            "expected_versions": json.dumps(self.availability_context()["calendar_state"]["versions"]),
             "delete_requests": json.dumps([{"reqType": "no_call", "start": "2027-01-31", "end": "2027-01-31"}]),
         })
         self.assertEqual(response.status_code, 302)

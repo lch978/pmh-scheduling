@@ -243,6 +243,8 @@ body:has(.rq-page) .main-content { margin-left: 184px; padding: 24px; }
 .rq-link { border: 0; padding: 5px 2px; background: transparent; font: 650 12px var(--font-sans); color: var(--rq-blue); cursor: pointer; }
 .rq-link:hover { text-decoration: underline; }
 .rq-error { color: #9c2727; font-size: 12px; line-height: 1.4; }
+.rq-edit-notice { margin: 10px 14px; padding: 10px 12px; border-left: 3px solid #9c2727; background: #fff5f4; }
+.rq-edit-notice button { margin-top: 6px; }
 .rq-impact { padding: 9px 10px; background: var(--rq-soft); border-radius: 6px; }
 .rq-impact h3 { font-size: 12px; margin-bottom: 4px; }
 .rq-impact ul, .rq-saved-list { list-style: none; }
