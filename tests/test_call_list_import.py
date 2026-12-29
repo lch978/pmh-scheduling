@@ -97,10 +97,10 @@ class CallListImportTests(unittest.TestCase):
         self.assertTrue(choose_shift.exception.choices['needs_shift'])
         with self.assertRaises(ImportChoices) as match_names:
             read_call_list(upload, 2027, 1, SURGEONS, shift='night')
-        self.assertEqual(match_names.exception.choices['unmatched'][0]['key'], 'p one')
-        for shift, expected in [('day', {'1A': 8, '2A': 9}), ('night', {'1A': 8, '1B': 8, '2A': 9})]:
+        self.assertEqual([entry['key'] for entry in match_names.exception.choices['unmatched']], ['p one'])
+        for shift, expected in [('day', {'1A': 8, '2A': 9}), ('night', {'1A': 8, '1B': 8, 'Urology': 8, '2A': 9})]:
             rows, count, missing = read_call_list(upload, 2027, 1, SURGEONS,
                                                 shift=shift, name_matches={'p one': '8'})
             self.assertEqual(rows, {'2027-01-01': expected})
             self.assertEqual(count, len(expected))
-            self.assertEqual(missing, ['Urology'])
+            self.assertEqual(missing, [])

@@ -641,7 +641,7 @@
         $('importShiftField').hidden = false;
         $('importShift').disabled = false;
         $('importShift').required = true;
-        $('importStatus').textContent = 'The schedule has one slot per duty each day. Choose the 1A and 1B shift to keep.';
+        $('importStatus').textContent = 'Choose the 1A and 1B shift to keep. The selected 1B surgeon also fills Urology.';
         $('importShift').focus();
         return;
       }

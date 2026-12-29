@@ -40,9 +40,10 @@ def _split_rows(table, title, year, month, shift):
     if shift not in ('day', 'night'):
         raise ImportChoices('Choose which 1A and 1B shifts to import.', needs_shift=True)
     start = 2 if shift == 'day' else 4
-    yield ['Date', '1A', '1B', '2A', '2B', '3', '4']
+    yield ['Date', '1A', '1B', 'Urology', '2A', '2B', '3', '4']
     for row in table[1:]:
-        yield [row[1], *row[start:start+2], *row[6:]]
+        primary, backup = row[start:start+2]
+        yield [row[1], primary, backup, backup, *row[6:]]
 
 
 def _text(value):
