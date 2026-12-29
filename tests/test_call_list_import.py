@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 from openpyxl import Workbook
 from werkzeug.datastructures import FileStorage
 
-from call_list_import import ImportProblem, read_call_list
+from call_list_import import ImportChoices, ImportProblem, read_call_list
 
 
 SURGEONS = [{'name': 'Primary One', 'id': 8}, {'name': 'Supervised Two', 'id': 9}]
@@ -59,6 +59,7 @@ class CallListImportTests(unittest.TestCase):
         page.chars = ['text']
         page.edges = []
         page.extract_tables.return_value = []
+        page.extract_text.return_value = ''
         def word(text, x, top):
             return dict(text=text, x0=x, x1=x+len(text)*5, top=top, height=10)
         page.extract_words.return_value = [
@@ -72,3 +73,34 @@ class CallListImportTests(unittest.TestCase):
         page.chars = []
         with self.assertRaisesRegex(ImportProblem, 'selectable text'):
             read_call_list(upload, 2027, 2, SURGEONS)
+
+    @patch('pdfplumber.open')
+    def test_split_shift_pdf_uses_selected_shift_and_confirmed_names(self, pdf):
+        page = Mock(width=600)
+        page.chars = ['text']
+        page.edges = [None] * 5076
+        page.extract_tables.return_value = []
+        page.extract_text.return_value = 'Jan 2027 Call List\n1A(9-5)'
+        page.crop.return_value.extract_text.return_value = 'Jan 2027 Call List'
+        table = Mock(bbox=(0, 50, 600, 100))
+        table.extract.return_value = [
+            ['', '', '1A(9-5)', '1B(9-5)', '1A(5-9)', '1B95-9)', '2A', '2B', '3', '4'],
+            ['Fri', '1', 'P One', '---', 'Primary One', 'P One', 'Supervised Two', '', '', ''],
+        ]
+        page.find_tables.return_value = [table]
+        pdf.return_value.__enter__.return_value.pages = [page]
+        upload = FileStorage(BytesIO(), filename='list.pdf')
+        with self.assertRaisesRegex(ImportProblem, 'Open that month'):
+            read_call_list(upload, 2027, 2, SURGEONS)
+        with self.assertRaises(ImportChoices) as choose_shift:
+            read_call_list(upload, 2027, 1, SURGEONS)
+        self.assertTrue(choose_shift.exception.choices['needs_shift'])
+        with self.assertRaises(ImportChoices) as match_names:
+            read_call_list(upload, 2027, 1, SURGEONS, shift='night')
+        self.assertEqual(match_names.exception.choices['unmatched'][0]['key'], 'p one')
+        for shift, expected in [('day', {'1A': 8, '2A': 9}), ('night', {'1A': 8, '1B': 8, '2A': 9})]:
+            rows, count, missing = read_call_list(upload, 2027, 1, SURGEONS,
+                                                shift=shift, name_matches={'p one': '8'})
+            self.assertEqual(rows, {'2027-01-01': expected})
+            self.assertEqual(count, len(expected))
+            self.assertEqual(missing, ['Urology'])

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Scheduling Workspace{% endblock %}
 {% block head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/schedule_workspace.css', v='import-1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/schedule_workspace.css', v='import-2') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/schedule_workspace_mobile.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/generation.css', v='1') }}">
 {% endblock %}
@@ -106,6 +106,17 @@
     <input id="importFile" class="form-control" type="file" accept=".xlsx,.xls,.pdf" data-url="{{ url_for('scheduling_import') }}">
   </label>
   <p id="importStatus" role="status" aria-live="polite"></p>
+  <form id="importChoices" hidden>
+    <label id="importShiftField" class="sw-field" for="importShift" hidden>1A and 1B shift
+      <select id="importShift" class="form-control" disabled>
+        <option value="">Choose a shift</option>
+        <option value="day">9–5 (day)</option>
+        <option value="night">5–9 (overnight)</option>
+      </select>
+    </label>
+    <div id="importNames"></div>
+    <button type="submit" class="btn btn-primary btn-sm">Update preview</button>
+  </form>
   <div id="importPreview" tabindex="0" hidden></div>
   <p id="importNotice"></p>
   <footer>
@@ -143,5 +154,5 @@
 </dialog>
 <script defer src="{{ url_for('static', filename='js/surgeon_picker.js', v='levels-1') }}"></script>
 <script defer src="{{ url_for('static', filename='js/generation.js', v='1') }}"></script>
-<script defer src="{{ url_for('static', filename='js/schedule_workspace.js', v='import-1') }}"></script>
+<script defer src="{{ url_for('static', filename='js/schedule_workspace.js', v='import-2') }}"></script>
 {% endblock %}

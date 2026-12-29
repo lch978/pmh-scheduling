@@ -11,7 +11,10 @@ body:has(.schedule-workspace) .desktop-sidebar a, body:has(.priorities-page) .de
 .sw-subtitle {font-size:13px;color:var(--color-text-muted);margin-top:7px;}
 .sw-actions {display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
 .sw-actions .btn {padding:11px 14px;border-radius:7px;font-size:12px;}
-#importDialog {width:min(800px,calc(100vw - 24px));color:var(--color-text);}
+#importDialog {width:min(800px,calc(100vw - 24px));color:var(--color-text);max-height:calc(100dvh - 24px);overflow:auto;}
+#importChoices [hidden] {display:none;}
+#importChoices {margin-bottom:12px;}
+#importNames {max-height:36dvh;overflow:auto;}
 #importDialog a {color:var(--color-primary);}
 #importFile {border:1px dashed var(--color-border-strong);background:var(--color-bg);padding:14px;}
 #importFile::file-selector-button {margin-right:12px;padding:8px 12px;border:1px solid var(--color-border-strong);border-radius:6px;background:white;cursor:pointer;}

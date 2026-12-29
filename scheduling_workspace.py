@@ -20,7 +20,7 @@ from sqlalchemy import text
 
 import helper as h
 import scheduling_rules as rules
-from call_list_import import read_call_list
+from call_list_import import ImportChoices, read_call_list
 
 LEVELS = ['1A', '1B', 'Urology', '2A', '2B', '3', '4']
 
@@ -477,8 +477,14 @@ def register_scheduling_workspace(app, admin_required, solve_jobs):
         try:
             year, month = _month(request.form)
             surgeons = h.get_all_surgeons()
-            rows, count, missing = read_call_list(request.files.get('file'), year, month, surgeons)
+            matches = json.loads(request.form.get('name_matches', '{}'))
+            if not isinstance(matches, dict):
+                raise ValueError('Invalid surgeon matches.')
+            rows, count, missing = read_call_list(request.files.get('file'), year, month, surgeons,
+                                                shift=request.form.get('shift'), name_matches=matches)
             schedule = _schedule_ids(rows, surgeons, year, month)
+        except ImportChoices as error:
+            return jsonify(message=str(error), **error.choices)
         except ValueError as error:
             return jsonify(error=str(error)), 400
         return jsonify(schedule=schedule, assignments=count, dates=len(rows), missing_levels=missing)

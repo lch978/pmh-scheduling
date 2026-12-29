@@ -563,6 +563,16 @@
   const importDialog = $('importDialog');
   let importRequest = null;
   let preview = null;
+  let nameMatches = Object.create(null);
+
+  function resetImportChoices() {
+    $('importChoices').reset();
+    $('importChoices').hidden = true;
+    $('importShiftField').hidden = true;
+    $('importShift').disabled = true;
+    $('importNames').replaceChildren();
+    nameMatches = Object.create(null);
+  }
 
   function clearImport() {
     importRequest?.abort();
@@ -590,10 +600,29 @@
   importDialog.addEventListener('close', () => {
     clearImport();
     $('importFile').value = '';
+    resetImportChoices();
   });
-  $('importFile').addEventListener('change', async event => {
+  $('importFile').addEventListener('change', () => {
+    resetImportChoices();
+    readImportFile();
+  });
+  $('importChoices').addEventListener('submit', event => {
+    event.preventDefault();
+    for (const select of $('importNames').querySelectorAll('select')) {
+      nameMatches[select.dataset.name] = select.value;
+    }
+    readImportFile();
+  });
+  $('importShift').addEventListener('change', () => {
     clearImport();
-    const file = event.target.files[0];
+    $('importNames').replaceChildren();
+    $('importStatus').textContent = 'Update the preview to use the selected shift.';
+  });
+
+  async function readImportFile() {
+    clearImport();
+    const input = $('importFile');
+    const file = input.files[0];
     if (!file) return;
     const controller = new AbortController();
     importRequest = controller;
@@ -601,9 +630,45 @@
     const form = new FormData();
     for (const [key, value] of Object.entries(monthParts())) form.set(key, value);
     form.set('file', file);
+    form.set('shift', $('importShift').value);
+    form.set('name_matches', JSON.stringify(nameMatches));
     try {
-      const result = await api(event.target.dataset.url, form, {signal:controller.signal});
+      const result = await api(input.dataset.url, form, {signal:controller.signal});
       if (controller.signal.aborted) return;
+      $('importNames').replaceChildren();
+      if (result.needs_shift) {
+        $('importChoices').hidden = false;
+        $('importShiftField').hidden = false;
+        $('importShift').disabled = false;
+        $('importShift').required = true;
+        $('importStatus').textContent = 'The schedule has one slot per duty each day. Choose the 1A and 1B shift to keep.';
+        $('importShift').focus();
+        return;
+      }
+      if (result.unmatched?.length) {
+        $('importChoices').hidden = false;
+        $('importStatus').textContent = 'Match these names to surgeons in the directory to preview the call list.';
+        for (const match of result.unmatched) {
+          const label = document.createElement('label');
+          label.className = 'sw-field';
+          label.textContent = `${match.name} · ${dateLabel(match.date)} ${match.level}`;
+          const select = document.createElement('select');
+          select.dataset.name = match.key;
+          select.className = 'form-control';
+          select.required = true;
+          select.add(new Option('Choose surgeon', ''));
+          const candidates = state.context.surgeons.filter(s => !match.candidates.length || match.candidates.includes(s.id));
+          candidates.sort((a, b) => a.name.localeCompare(b.name));
+          for (const person of candidates) {
+            select.add(new Option(person.name, String(person.id)));
+          }
+          label.append(select);
+          $('importNames').append(label);
+        }
+        $('importNames').querySelector('select').focus();
+        return;
+      }
+      $('importChoices').hidden = $('importShift').disabled;
       const rows = state.context.days.map(day => {
         const cells = levels.map(level => {
           const id = result.schedule[day][level];
@@ -625,7 +690,7 @@
       $('importStatus').className = 'error';
       $('importStatus').textContent = error.message;
     }
-  });
+  }
   $('applyImport').addEventListener('click', () => {
     if (!preview || state.busy || state.saving) return;
     if (state.dirty && !window.confirm('Replace unsaved schedule changes with this call list?')) return;
