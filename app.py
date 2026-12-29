@@ -17,6 +17,8 @@ from flask import Flask, render_template, request, redirect, url_for, flash, jso
 from flask_wtf import CSRFProtect
 from flask_wtf.csrf import generate_csrf
 from jinja2 import TemplateNotFound
+from itsdangerous import BadData, URLSafeTimedSerializer
+import team_duty
 
 
 def sanitize_call_levels(call_levels_list):
@@ -698,12 +700,7 @@ def create_app(*, initialize_db=False):
         days_sel = [datetime.date(year_sel, month_sel, d).isoformat() 
                     for d in range(1, calendar.monthrange(year_sel, month_sel)[1] + 1)]
         
-        db = get_db()
-        # Prefer published versioned schedule if available
-        row_pub = db.execute(
-            text(f"SELECT schedule_data FROM saved_schedule_versions WHERE year=:y AND month=:m AND published={sql_true()} ORDER BY version DESC LIMIT 1"),
-            {"y": year_sel, "m": month_sel}
-        ).mappings().fetchone()
+        row_pub = get_strict_published_schedule(year_sel, month_sel)
         if row_pub:
             sched = coerce_json_column(row_pub['schedule_data']) or {}
         else:
@@ -718,6 +715,92 @@ def create_app(*, initialize_db=False):
         return render_template('saved_schedule.html', schedule=sched, weekend_set=weekend_set, public_holidays=public_holidays,
                             year=year_sel, month=month_sel)
 
+
+    @app.route('/team-duty/<int:team>', methods=['GET', 'POST'])
+    @admin_required
+    def team_duty_list(team):
+        if team not in range(1, 5):
+            abort(404)
+        if app.config.get("TEAM_DUTY_UNAVAILABLE"):
+            abort(503, "Team Duty List is temporarily unavailable.")
+        try:
+            if request.args.get("period"):
+                month = team_duty.form_date(request.args["period"] + "-01")
+            else:
+                month = datetime.date(*get_year_month(), 1)
+            if not 1900 <= month.year <= 9998:
+                raise ValueError
+        except ValueError:
+            abort(400, "Choose a valid roster month.")
+
+        previous_month = (month - datetime.timedelta(days=1)).replace(day=1)
+        next_month = (month + datetime.timedelta(days=32)).replace(day=1)
+        revision, state = team_duty.load_roster(team)
+        published = get_strict_published_schedule(month.year, month.month)
+        previous = get_strict_published_schedule(previous_month.year, previous_month.month)
+
+        def published_data(row):
+            value = coerce_json_column(row["schedule_data"]) if row else None
+            return value if isinstance(value, dict) else {}
+
+        last_day = next_month - datetime.timedelta(days=1)
+        requests = availability_rows(get_db(), window=(month.isoformat(), last_day.isoformat()))
+        roster = team_duty.build_month(
+            team, month, state, get_all_surgeons(), availability_from_rows(requests, include_derived=False),
+            published_data(published), published_data(previous),
+        )
+        period = month.strftime("%Y-%m")
+        page_url = url_for("team_duty_list", team=team, period=period)
+        preview = None
+        if request.method == "POST":
+            action = request.form.get("action")
+            serializer = URLSafeTimedSerializer(app.secret_key, salt="team-duty-comp-leave")
+            try:
+                if request.form.get("revision") != str(revision):
+                    raise ValueError("This roster was updated in another session. Reload and try again.")
+                if action in ("preview_comp", "apply_comp") and published is None:
+                    raise ValueError("Publish the call list for this month before assigning compensatory leave automatically.")
+                if action == "preview_comp":
+                    entries, unplaced = team_duty.plan_comp_leave(roster, state["settings"])
+                    fingerprint = team_duty.comp_plan_key(revision, roster, state["settings"], entries)
+                    token = serializer.dumps({"team": team, "period": period, "key": fingerprint, "entries": entries})
+                    preview = team_duty.comp_preview(roster, entries, unplaced, token)
+                elif action == "apply_comp":
+                    try:
+                        plan = serializer.loads(request.form.get("token", ""), max_age=1800)
+                    except BadData:
+                        raise ValueError("This preview has expired. Generate a new preview.") from None
+                    entries = plan["entries"]
+                    fingerprint = team_duty.comp_plan_key(revision, roster, state["settings"], entries)
+                    if plan["team"] != team or plan["period"] != period or plan["key"] != fingerprint:
+                        raise ValueError("The roster or published calls changed. Generate a new preview.")
+                    if not entries:
+                        raise ValueError("This preview has no assignments to apply.")
+                    for item in entries:
+                        person = roster["directory"][item["member"]]
+                        entry = team_duty.make_entry(person, "comp", item["session"], item["date"])
+                        entry["source"] = "auto"
+                        state["entries"][uuid.uuid4().hex] = entry
+                    team_duty.save_roster(team, revision, state)
+                    flash(f"Applied {len(entries)} compensatory leave assignments.", "success")
+                    return redirect(page_url)
+                else:
+                    team_duty.edit_roster(state, roster, month, action, request.form)
+                    team_duty.save_roster(team, revision, state)
+                    flash("Team duty roster saved.", "success")
+                    return redirect(page_url)
+            except ValueError as error:
+                get_db().rollback()
+                flash(str(error), "warning")
+                return redirect(page_url)
+
+        return render_template(
+            "team_duty.html", team=team, month=month, period=period, page_url=page_url,
+            previous_month=previous_month.strftime("%Y-%m"), next_month=next_month.strftime("%Y-%m"),
+            revision=revision, state=state, roster=roster, published=published, preview=preview,
+            public_holidays=holidays.HK(years=[month.year]), duty=team_duty,
+            today=datetime.date.today(),
+        )
 
     @app.route('/save_surgeon_call_credits', methods=['POST'])
     @admin_required

@@ -137,6 +137,13 @@
       border-left: 3px solid transparent;
       transition: background-color 0.15s ease, border-color 0.15s ease;
     }
+    .desktop-sidebar .nav-submenu summary {
+      cursor: pointer;
+      padding: 12px 18px;
+      font-size: 14px;
+      color: var(--nav-text);
+    }
+    .desktop-sidebar .nav-submenu a { padding: 9px 18px 9px 38px; }
     .desktop-sidebar a.public {
       color: #bbf7d0;
     }
@@ -386,6 +393,11 @@
             <option value="{{ url_for('availability') }}" {% if request.endpoint == 'availability' %}selected{% endif %}>Requests &amp; availability</option>
             <option value="{{ url_for('user_help') }}" {% if request.endpoint == 'user_help' %}selected{% endif %}>Help</option>
             <option value="{{ url_for('schedule_workspace') }}" {% if request.endpoint == 'schedule_workspace' %}selected{% endif %}>Scheduling Workspace</option>
+            <optgroup label="Team Duty List">
+              {% for team_number in range(1, 5) %}
+                <option value="{{ url_for('team_duty_list', team=team_number) }}" {% if request.endpoint == 'team_duty_list' and request.view_args.team == team_number %}selected{% endif %}>Team {{ team_number }}</option>
+              {% endfor %}
+            </optgroup>
             <option value="{{ url_for('list_surgeons') }}" {% if request.endpoint == 'list_surgeons' %}selected{% endif %}>Surgeon Management</option>
             <option value="{{ url_for('preassignment') }}" {% if request.endpoint == 'preassignment' %}selected{% endif %}>Preassignment</option>
             <option value="{{ url_for('config_max_calls') }}" {% if request.endpoint == 'config_max_calls' %}selected{% endif %}>Configure Max Calls</option>
@@ -416,6 +428,12 @@
       <a href="{{ url_for('availability') }}" class="public {% if request.endpoint == 'availability' %}active{% endif %}">Requests &amp; availability</a>
       <a href="{{ url_for('user_help') }}" class="public {% if request.endpoint == 'user_help' %}active{% endif %}">Help</a>
       <a href="{{ url_for('schedule_workspace') }}" class="{% if request.endpoint == 'schedule_workspace' %}active{% endif %}">Scheduling Workspace</a>
+      <details class="nav-submenu" {% if request.endpoint == 'team_duty_list' %}open{% endif %}>
+        <summary>Team Duty List</summary>
+        {% for team_number in range(1, 5) %}
+          <a href="{{ url_for('team_duty_list', team=team_number) }}" {% if request.endpoint == 'team_duty_list' and request.view_args.team == team_number %}class="active" aria-current="page"{% endif %}>Team {{ team_number }}</a>
+        {% endfor %}
+      </details>
       <a href="{{ url_for('list_surgeons') }}" class="{% if request.endpoint == 'list_surgeons' %}active{% endif %}">Surgeon Management</a>
       <a href="{{ url_for('preassignment') }}" class="{% if request.endpoint == 'preassignment' %}active{% endif %}">Preassignment</a>
       <a href="{{ url_for('config_max_calls') }}" class="{% if request.endpoint == 'config_max_calls' %}active{% endif %}">Configure Max Calls</a>

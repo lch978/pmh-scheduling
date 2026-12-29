@@ -13,7 +13,7 @@ def create_app():
         os.environ["SECRET_KEY"] = Path(__file__).with_name(".session-key").read_text(encoding="ascii")
 
     from app import create_app as create_scheduler_app
-    from helper import ENGINE, ensure_unique_availability, init_generation_tables
+    from helper import ENGINE, ensure_unique_availability, init_generation_tables, init_team_duty_tables
 
     app = create_scheduler_app()
     # Cloud Run's default request timeout is five minutes. Include data loading
@@ -43,6 +43,15 @@ def create_app():
         except Exception as exc:
             app.config['GENERATION_UNAVAILABLE'] = True
             app.logger.error('Background queue initialization failed (%s)', type(exc).__name__)
+        try:
+            with ENGINE.begin() as db:
+                if db.dialect.name == 'postgresql':
+                    db.exec_driver_sql("SET LOCAL lock_timeout = '3s'")
+                    db.exec_driver_sql("SET LOCAL statement_timeout = '8s'")
+                init_team_duty_tables(db)
+        except Exception as exc:
+            app.config["TEAM_DUTY_UNAVAILABLE"] = True
+            app.logger.error("Team duty storage initialization failed (%s)", type(exc).__name__)
         for path, marker in (
             ("/", b"<title>Saved Schedule for"),
             ("/availability", b'id="requestCalendar"'),

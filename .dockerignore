@@ -13,6 +13,7 @@
 !scheduler.py
 !scheduling_rules.py
 !scheduling_workspace.py
+!team_duty.py
 !static/
 !static/**
 !templates/

@@ -130,6 +130,28 @@ def init_generation_tables(db):
             db.exec_driver_sql(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
 
 
+def init_team_duty_tables(db):
+    """Install the private duty roster table on an existing scheduler database."""
+    postgres = db.dialect.name == "postgresql"
+    if postgres:
+        exists = text("SELECT to_regclass('team_duty_rosters') IS NOT NULL")
+        if db.execute(exists).scalar_one():
+            return
+        db.execute(text("SELECT pg_advisory_xact_lock(167405, 2)"))
+        if db.execute(exists).scalar_one():
+            return
+    data_type = "JSONB" if postgres else "TEXT"
+    db.exec_driver_sql(f"""
+        CREATE TABLE IF NOT EXISTS team_duty_rosters (
+            team INTEGER PRIMARY KEY,
+            revision INTEGER NOT NULL,
+            roster_data {data_type} NOT NULL
+        )
+    """)
+    if postgres:
+        db.exec_driver_sql("ALTER TABLE team_duty_rosters ENABLE ROW LEVEL SECURITY")
+
+
 def ensure_unique_availability(db):
     """Upgrade legacy request rows once, keeping any removed automatic no-call."""
     index = "uq_availability_surgeon_date_type"
@@ -296,6 +318,7 @@ def init_db():
             db.exec_driver_sql(ddl)
 
         init_generation_tables(db)
+        init_team_duty_tables(db)
         ensure_unique_availability(db)
 
         # ── 1b) Ensure surgeons table has required columns/constraints ──
@@ -1187,13 +1210,12 @@ def compute_unavailability_credit_by_surgeon(surgeons, availability, days, unava
 # Half-year horizon helpers
 #############################################
 
-def get_published_schedule_version(year: int, month: int):
+def get_strict_published_schedule(year: int, month: int):
     db = get_db()
-    # Try published version first
-    row = db.execute(
+    return db.execute(
         text(
             f"""
-            SELECT schedule_data
+            SELECT version, version_name, schedule_data
             FROM saved_schedule_versions
             WHERE year = :y AND month = :m AND published = {sql_true()}
             ORDER BY version DESC
@@ -1202,6 +1224,10 @@ def get_published_schedule_version(year: int, month: int):
         ),
         {"y": year, "m": month}
     ).mappings().fetchone()
+
+
+def get_published_schedule_version(year: int, month: int):
+    row = get_strict_published_schedule(year, month)
     if not row or row.get("schedule_data") in (None, ""):
         return None
     data = row["schedule_data"]

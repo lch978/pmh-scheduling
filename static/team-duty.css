@@ -1,0 +1,100 @@
+.team-duty { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.team-duty .card { margin: 0; }
+.team-duty h2 { font-size: 1.2rem; }
+.team-duty h3 { font-size: 1rem; }
+.team-duty [hidden] { display: none !important; }
+.duty-header, .duty-section-heading, .duty-toolbar, .duty-actions,
+.duty-fields, .duty-month-nav, .duty-month-nav form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.duty-header, .duty-section-heading, .duty-toolbar { justify-content: space-between; }
+.duty-header { padding: 5px 0; }
+.duty-section-label { color: var(--color-text-muted); font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+.duty-header h1 { font-size: clamp(1.55rem, 3.5vw, 2.1rem); }
+.duty-header h1 span { color: var(--color-text-muted); font-size: .65em; font-weight: 500; margin-left: 8px; }
+.duty-month-nav > .btn { font-size: 1.25rem; min-height: 37px; padding-block: 0; }
+.duty-tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--color-border-strong); }
+.duty-tabs a { padding: 8px 14px; color: var(--color-text-muted); font-weight: 600; text-decoration: none; font-size: 14px; }
+.duty-tabs [aria-current] { color: var(--color-primary); border-bottom: 2px solid var(--color-primary); }
+.duty-source { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px; }
+.duty-source span { color: var(--color-text-muted); }
+.duty-toolbar .btn { white-space: normal; }
+.duty-table-scroll { overflow: auto; max-width: 100%; }
+.duty-grid-wrap { max-height: min(68vh, 760px); border: 1px solid var(--color-border-strong); background: var(--color-surface); border-radius: var(--radius); }
+.duty-grid { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
+.duty-grid th, .duty-grid td { border-width: 0 1px 1px 0; padding: 5px 7px; }
+.duty-grid tr > :last-child { border-right-width: 0; }
+.duty-grid .duty-group-head th { height: 33px; background: #eaf0f7; }
+.duty-grid .duty-column-head th { top: 33px; height: 38px; line-height: 1.2; }
+.duty-grid .duty-date { position: sticky; left: 0; min-width: 73px; text-align: left; }
+.duty-grid thead .duty-date { z-index: 4; }
+.duty-grid tbody .duty-date { z-index: 1; background: var(--color-surface); }
+.duty-grid .weekend .duty-date { background: var(--color-weekend); }
+.duty-grid .holiday .duty-date { background: var(--color-holiday); }
+.duty-grid .weekend.holiday .duty-date { background: var(--color-weekend-holiday); }
+.duty-date time { white-space: nowrap; font-size: 12px; color: var(--color-text-muted); }
+.duty-date time strong { color: var(--color-heading); }
+.duty-date time[aria-current] { color: var(--color-primary); }
+.duty-grid .duty-call-cell { min-width: 60px; max-width: 105px; overflow-wrap: anywhere; color: #3730a3; }
+.duty-grid .duty-calendar-cell { min-width: 100px; vertical-align: top; }
+.duty-grid .duty-manpower-head { background: #e0f2fe; }
+.duty-grid .duty-manpower-cell { min-width: 82px; }
+.duty-headcount { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; }
+.duty-headcount > span { white-space: nowrap; font-weight: 650; font-variant-numeric: tabular-nums; }
+.duty-headcount small { color: var(--color-text-muted); font-size: 10px; font-weight: 550; }
+.duty-headcount .duty-below-minimum, .duty-headcount .duty-below-minimum small { color: #991b1b; }
+.duty-entry { display: flex; flex-direction: column; gap: 1px; width: 100%; border: 1px solid transparent; border-radius: 5px; padding: 3px 5px; margin: 0 0 3px; text-align: left; font: inherit; overflow-wrap: anywhere; }
+.duty-entry span { font-weight: 600; }
+.duty-entry small { font-size: 10px; }
+button.duty-entry { cursor: pointer; }
+button.duty-entry:hover { border-color: currentColor; }
+.duty-entry-duty { background: #e0f2fe; color: #075985; }
+.duty-entry-leave { background: #f1f5f9; color: #334155; }
+.duty-entry-post { background: #ede9fe; color: #5b21b6; }
+.duty-entry-comp { background: #dcfce7; color: #166534; }
+.duty-entry-conflict { border-color: #dc2626; }
+.duty-cell-add { min-width: 26px; min-height: 25px; border: 1px solid transparent; border-radius: 4px; font: inherit; color: #475569; background: transparent; cursor: pointer; }
+.duty-cell-add:hover { border-color: #93c5fd; background: #dbeafe; color: #1d4ed8; }
+.duty-cell-add:disabled { visibility: hidden; }
+.duty-conflict-list { color: #991b1b; font-size: 11px; margin-top: 3px; }
+.duty-conflict-list summary { cursor: pointer; }
+.duty-conflict-list p { max-width: 125px; padding-top: 4px; overflow-wrap: anywhere; }
+.duty-members .duty-section-heading { margin-bottom: 12px; }
+.duty-member-table th:first-child { text-align: left; }
+.duty-member-table input { width: 68px; margin-right: 4px; }
+.duty-member-table small { display: block; color: var(--color-text-muted); font-weight: 400; }
+.duty-save-targets { margin-top: 12px; }
+.duty-tracker { display: grid; gap: 12px; }
+.duty-tracker-table caption { text-align: left; margin-bottom: 8px; color: var(--color-text-muted); }
+.duty-tracker-table th:first-child { text-align: left; }
+.duty-tracker-table th { min-width: 84px; overflow-wrap: anywhere; }
+.duty-tracker-table td { font-variant-numeric: tabular-nums; }
+.duty-settings > summary { cursor: pointer; font-size: 1.1rem; font-weight: 650; }
+.duty-settings-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; margin-top: 16px; }
+.duty-settings-grid form, .duty-column-manager, #member-dialog form { display: grid; gap: 12px; justify-items: start; }
+.duty-settings-grid .duty-fields { display: flex; }
+.duty-fields { align-items: end; }
+.team-duty fieldset { border: 0; min-width: 0; padding: 0; }
+.team-duty legend { color: var(--color-text-muted); font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.duty-checks, .duty-weekdays { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.duty-checks label { white-space: nowrap; font-size: 13px; }
+.duty-weekdays select { padding: 5px 6px; }
+.team-duty dialog { width: min(620px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 20px; margin: auto; border: 1px solid var(--color-border-strong); border-radius: var(--radius); background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-md); }
+.team-duty dialog::backdrop { background: #0f172a80; }
+.team-duty dialog form:not(.duty-archive) { display: grid; gap: 14px; }
+.duty-dialog-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.duty-dialog-fields .form-control { min-width: 0; }
+.duty-archive { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--color-border); }
+.duty-preview { display: grid; gap: 12px; }
+.duty-warning, .duty-source .duty-warning { color: #92400e; }
+.duty-preview ul { margin: 6px 0 0 20px; }
+.duty-sr-only { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
+@media (max-width: 960px) { .duty-settings-grid { grid-template-columns: 1fr; } }
+@media (max-width: 490px) {
+  .duty-dialog-fields { grid-template-columns: 1fr; }
+  .duty-member-table { min-width: 530px; }
+  .team-duty .card { padding: 12px; }
+}

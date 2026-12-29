@@ -1,0 +1,472 @@
+{% extends "base.html" %}
+{% block title %}Team {{ team }} Duty List{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='team-duty.css') }}">
+  <script defer src="{{ url_for('static', filename='team-duty.js') }}"></script>
+{% endblock %}
+
+{% macro fields(action=None) %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="revision" value="{{ revision }}">
+  {% if action %}<input type="hidden" name="action" value="{{ action }}">{% endif %}
+{% endmacro %}
+
+{% macro manpower(counts, group, before=None) %}
+  <span class="duty-headcount">
+    {% for session, count in counts.items() %}
+      <span {% if count < state.settings.minimums[group] %}class="duty-below-minimum" title="Below minimum manpower"{% endif %}>
+        <small>{{ session }}</small>
+        {% if before and before[session] != count %}{{ before[session] }} → {% endif %}{{ count }}
+      </span>
+    {% endfor %}
+  </span>
+{% endmacro %}
+
+{% macro assignment_cell(items, row, kind, column='') %}
+  <td class="duty-calendar-cell">
+    {% for item in items %}
+      {% set tag = item.session if item.kind == 'duty' or item.kind == 'leave' else ('Comp ' if item.kind == 'comp' else 'Rest ') ~ item.session %}
+      {% if item.id %}
+        <button type="button" class="duty-entry duty-entry-{{ item.kind }} {% if item.conflicts %}duty-entry-conflict{% endif %}"
+                data-edit='{{ item|tojson }}' data-day="{{ row.key }}" title="Edit {{ item.label }} for {{ item.name }}">
+          <span>{{ item.name }}</span><small>{{ tag }}{% if item.repeat != 'once' %} · Repeats{% endif %}</small>
+        </button>
+      {% else %}
+        <span class="duty-entry duty-entry-{{ item.kind }} {% if item.conflicts %}duty-entry-conflict{% endif %}"
+              title="{{ 'Generated from published call' if item.source == 'call' else item.label }}">
+          <span>{{ item.name }}</span><small>{{ item.label if item.source == 'request' else tag }}{% if item.source == 'call' %} · Auto{% endif %}</small>
+        </span>
+      {% endif %}
+    {% endfor %}
+    <button type="button" class="duty-cell-add" data-add="{{ kind }}" data-column="{{ column }}" data-day="{{ row.key }}"
+            aria-label="Add {{ 'rest or compensatory leave' if kind == 'post' else duty.KINDS[kind] | lower }} on {{ row.date.strftime('%d %b') }}"
+            {% if not row.active %}disabled{% endif %}>+</button>
+  </td>
+{% endmacro %}
+
+{% macro weekday_preferences(values, inherit=false) %}
+  <div class="duty-weekdays">
+    {% for name in duty.WEEKDAYS %}
+      <label class="field">{{ name[:3] }}
+        <select class="form-control" name="weekday_{{ loop.index0 }}">
+          {% set value = values[loop.index0] %}
+          {% if inherit %}<option value="inherit" {% if value == 'inherit' %}selected{% endif %}>Team default</option>{% endif %}
+          {% for key, label in duty.PREFERENCES.items() %}
+            <option value="{{ key }}" {% if value == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    {% endfor %}
+  </div>
+{% endmacro %}
+
+{% block content %}
+  <div class="team-duty">
+    <header class="duty-header">
+      <div>
+        <p class="duty-section-label">Team Duty List</p>
+        <h1>Team {{ team }} <span>{{ month.strftime('%B %Y') }}</span></h1>
+      </div>
+      <div class="duty-month-nav">
+        <a class="btn btn-ghost" href="{{ url_for('team_duty_list', team=team, period=previous_month) }}" aria-label="Previous month">‹</a>
+        <form method="get" action="{{ url_for('team_duty_list', team=team) }}">
+          <input class="form-control" type="month" name="period" aria-label="Roster month"
+                 min="1900-01" max="9998-12" value="{{ period }}" required>
+          <button class="btn btn-ghost" type="submit">Go</button>
+        </form>
+        <a class="btn btn-ghost" href="{{ url_for('team_duty_list', team=team, period=next_month) }}" aria-label="Next month">›</a>
+      </div>
+    </header>
+    <nav class="duty-tabs" aria-label="Teams">
+      {% for number in range(1, 5) %}
+        <a href="{{ url_for('team_duty_list', team=number, period=period) }}"
+           {% if number == team %}aria-current="page"{% endif %}>Team {{ number }}</a>
+      {% endfor %}
+    </nav>
+
+    <div class="duty-toolbar">
+      <div class="duty-source">
+        {% if published %}
+          <a href="{{ url_for('saved_schedule', year=month.year, month=month.month) }}">Published call list</a>
+          <span>{{ published.version_name or 'v' ~ published.version }}</span>
+        {% else %}
+          <span class="duty-warning">No published call list for this month</span>
+        {% endif %}
+      </div>
+      <div class="duty-actions">
+        <a class="btn btn-ghost" href="#team-members">Members</a>
+        <a class="btn btn-ghost" href="#duty-tracker">Duty tracker</a>
+        <button class="btn btn-ghost" type="button" data-open-settings>Settings</button>
+        <form method="post" action="{{ page_url }}">
+          {{ fields('preview_comp') }}
+          <button class="btn btn-primary" type="submit" {% if not published or not roster.members %}disabled{% endif %}>
+            Auto-assign compensatory leave
+          </button>
+        </form>
+      </div>
+    </div>
+
+    {% if roster.unmatched_calls %}
+      <p class="duty-warning">Published calls could not be matched to a unique surgeon: {{ roster.unmatched_calls|join(', ') }}.</p>
+    {% endif %}
+    {% if preview %}
+      <section id="leave-preview" class="card duty-preview" tabindex="-1">
+        <h2>Compensatory leave preview</h2>
+        {% if preview.entries %}
+          <p class="subtle">The preview shows staffing before and after leave where headcounts change.</p>
+          <div class="duty-table-scroll">
+            <table class="data-table">
+              <thead><tr><th>Date</th><th>Surgeon</th><th>Leave</th><th>Level 1–2 manpower</th><th>Level 3+ manpower</th></tr></thead>
+              <tbody>
+                {% for item in preview.entries %}
+                  <tr><td>{{ item.date }}</td><td>{{ item.name }}</td><td>{{ item.session }}</td>
+                      {% for group, counts in item.manpower.items() %}<td>{{ manpower(counts, group, item.before[group]) }}</td>{% endfor %}</tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p>No new compensatory leave assignments were proposed.</p>
+        {% endif %}
+        {% if preview.unplaced %}
+          <div class="duty-warning">
+            <strong>Leave still to place</strong>
+            <ul>
+              {% for name, units in preview.unplaced %}<li>{{ name }} · {{ '%g'|format(units / 2) }} days</li>{% endfor %}
+            </ul>
+          </div>
+        {% endif %}
+        <div class="duty-actions">
+          <a class="btn btn-ghost" href="{{ page_url }}">Close preview</a>
+          {% if preview.entries %}
+            <form method="post" action="{{ page_url }}">
+              {{ fields('apply_comp') }}
+              <input type="hidden" name="token" value="{{ preview.token }}">
+              <button class="btn btn-primary" type="submit">Apply {{ preview.entries|length }} assignments</button>
+            </form>
+          {% endif %}
+        </div>
+      </section>
+    {% endif %}
+
+    <div class="duty-table-scroll duty-grid-wrap" tabindex="0" aria-label="Monthly duty list, scroll to see all columns">
+      <table class="data-table duty-grid">
+        <thead>
+          <tr class="duty-group-head">
+            <th class="duty-date" rowspan="2" scope="col">Date</th>
+            <th class="duty-call-head" scope="colgroup" colspan="{{ duty.CALL_LEVELS|length }}">Published calls</th>
+            <th scope="colgroup" colspan="2">Leave and rest</th>
+            <th scope="colgroup" colspan="{{ state.columns|length }}">Team duties</th>
+            <th class="duty-manpower-head" scope="colgroup" colspan="2">Manpower</th>
+          </tr>
+          <tr class="duty-column-head">
+            {% for slot in duty.CALL_LEVELS %}<th scope="col">{{ slot }}</th>{% endfor %}
+            <th scope="col">Leave</th><th scope="col">Rest / Comp</th>
+            {% for column in state.columns %}<th scope="col">{{ column.name }}</th>{% endfor %}
+            {% for label in duty.GROUPS.values() %}<th scope="col">{{ label }}</th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in roster.rows %}
+            <tr class="{% if row.date.weekday() >= 5 %}weekend {% endif %}{% if row.date in public_holidays %}holiday{% endif %}">
+              <th class="duty-date" scope="row">
+                <time datetime="{{ row.key }}" {% if row.date == today %}aria-current="date"{% endif %}>
+                  <strong>{{ row.date.day }}</strong> {{ row.date.strftime('%a') }}
+                </time>
+                {% if row.conflicts %}
+                  <details class="duty-conflict-list">
+                    <summary>Conflicts</summary>
+                    {% for notices in row.conflicts.values() %}
+                      {% for notice in notices %}<p>{{ notice }}</p>{% endfor %}
+                    {% endfor %}
+                  </details>
+                {% endif %}
+              </th>
+              {% for slot in duty.CALL_LEVELS %}
+                {% set member_id = row.calls.get(slot) %}
+                <td class="duty-call-cell">{{ roster.directory[member_id].name if member_id else '' }}</td>
+              {% endfor %}
+              {{ assignment_cell(row.leave, row, 'leave') }}
+              {{ assignment_cell(row.rest, row, 'post') }}
+              {% for column in state.columns %}{{ assignment_cell(row.duties[column.id], row, 'duty', column.id) }}{% endfor %}
+              {% for group, counts in row.manpower.items() %}
+                <td class="duty-manpower-cell">{{ manpower(counts, group) }}</td>
+              {% endfor %}
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <section id="team-members" class="card duty-members">
+      <div class="duty-section-heading">
+        <h2>Team members</h2>
+        <button class="btn btn-ghost" type="button" data-open-dialog="member-dialog">Add duty-only surgeon</button>
+      </div>
+      {% if roster.members %}
+        <form method="post" action="{{ page_url }}">
+          {{ fields('targets') }}
+          <div class="duty-table-scroll">
+            <table class="data-table duty-member-table">
+              <thead>
+                <tr><th scope="col">Surgeon</th><th scope="col">Manpower level</th><th scope="col">Post-call half days</th>
+                    <th scope="col">Compensatory leave days</th><th scope="col"><span class="duty-sr-only">Member settings</span></th></tr>
+              </thead>
+              <tbody>
+                {% for person in roster.members %}
+                  <tr>
+                    <th scope="row">{{ person.name }}{% if person.extra %}<small>Duty only</small>{% endif %}</th>
+                    <td>{{ duty.GROUPS.get(person.group, 'Set level') }}</td>
+                    <td>
+                      <input class="form-control" type="number" min="0" max="62" step="1" name="post_{{ person.id }}"
+                             aria-label="Post-call half-day target for {{ person.name }}" value="{{ person.target.post }}" required>
+                      <span>{{ person.totals.post }} assigned</span>
+                    </td>
+                    <td>
+                      <input class="form-control" type="number" min="0" max="31" step="0.5" name="comp_{{ person.id }}"
+                             aria-label="Compensatory leave target for {{ person.name }}" value="{{ '%g'|format(person.target.comp / 2) }}" required>
+                      <span>{{ '%g'|format(person.totals.comp / 2) }} assigned</span>
+                    </td>
+                    <td>
+                      <button class="btn btn-ghost btn-sm" type="button" data-open-dialog="profile-{{ person.id }}"
+                              aria-label="Settings for {{ person.name }}">Settings</button>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <button class="btn btn-primary duty-save-targets" type="submit">Save leave targets</button>
+        </form>
+      {% else %}
+        <p class="empty-state">No members are active for this team in {{ month.strftime('%B %Y') }}.</p>
+      {% endif %}
+    </section>
+
+    <section id="duty-tracker" class="card duty-tracker" aria-labelledby="duty-tracker-title">
+      <h2 id="duty-tracker-title">Duty tracker</h2>
+      {% if roster.duty_tracker %}
+        <div class="duty-table-scroll" tabindex="0" aria-label="Custom duty assignment counts">
+          <table class="data-table duty-tracker-table">
+            <caption>Assignments in {{ month.strftime('%B %Y') }}. Each scheduled occurrence counts once.</caption>
+            <thead>
+              <tr><th scope="col">Surgeon</th>
+                {% for column in state.columns %}<th scope="col">{{ column.name }}</th>{% endfor %}
+                <th scope="col">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for person in roster.duty_tracker %}
+                <tr><th scope="row">{{ person.name }}</th>
+                  {% for column in state.columns %}<td>{{ person.counts[column.id] }}</td>{% endfor %}
+                  <td><strong>{{ person.counts.values() | sum }}</strong></td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="empty-state">No members or duty assignments for this team in {{ month.strftime('%B %Y') }}.</p>
+      {% endif %}
+    </section>
+
+    <details id="team-settings" class="card duty-settings">
+      <summary>Team settings</summary>
+      <div class="duty-settings-grid">
+        <form method="post" action="{{ page_url }}">
+          {{ fields('settings') }}
+          <h3>Automatic post-call rest</h3>
+          <div class="duty-fields">
+            <label class="field">Rest session
+              <select name="rest_session" class="form-control">
+                {% for value in ('AM', 'PM') %}<option {% if value == state.settings.rest_session %}selected{% endif %}>{{ value }}</option>{% endfor %}
+              </select>
+            </label>
+          </div>
+          <fieldset>
+            <legend>Qualifying published call slots</legend>
+            <div class="duty-checks">
+              {% for slot in duty.CALL_LEVELS %}
+                <label><input type="checkbox" name="rest_slots" value="{{ slot }}"
+                              {% if slot in state.settings.rest_slots %}checked{% endif %}> {{ slot }}</label>
+              {% endfor %}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Skip automatic rest on</legend>
+            <div class="duty-checks">
+              {% for label in duty.WEEKDAYS %}
+                <label><input type="checkbox" name="rest_skip" value="{{ loop.index0 }}"
+                              {% if loop.index0 in state.settings.rest_skip %}checked{% endif %}> {{ label[:3] }}</label>
+              {% endfor %}
+            </div>
+          </fieldset>
+          <h3>Compensatory leave defaults</h3>
+          {{ weekday_preferences(state.settings.weekdays) }}
+          <fieldset>
+            <legend>Minimum manpower per AM or PM session</legend>
+            <div class="duty-fields">
+              {% for group, label in duty.GROUPS.items() %}
+                <label class="field">{{ label }}
+                  <input class="form-control" type="number" name="minimum_{{ group }}" min="0" max="999"
+                         value="{{ state.settings.minimums[group] }}" required>
+                </label>
+              {% endfor %}
+            </div>
+          </fieldset>
+          <button class="btn btn-primary" type="submit">Save team rules</button>
+        </form>
+
+        <div class="duty-column-manager">
+          <h3>Duty columns</h3>
+          <form method="post" action="{{ page_url }}" class="duty-fields">
+            {{ fields('column') }}
+            <label class="field">New column
+              <input class="form-control" name="name" maxlength="80" required>
+            </label>
+            <button class="btn btn-ghost" type="submit">Add column</button>
+          </form>
+          {% for column in state.columns %}
+            <form method="post" action="{{ page_url }}" class="duty-fields">
+              {{ fields('column') }}
+              <input type="hidden" name="column" value="{{ column.id }}">
+              <label class="field">Column {{ loop.index }}
+                <input class="form-control" name="name" maxlength="80" value="{{ column.name }}" required>
+              </label>
+              <label class="field">Position
+                <select class="form-control" name="position">
+                  <option value="same">Keep</option>
+                  {% if not loop.first %}<option value="earlier">Move left</option>{% endif %}
+                  {% if not loop.last %}<option value="later">Move right</option>{% endif %}
+                </select>
+              </label>
+              <button class="btn btn-ghost" type="submit">Save</button>
+            </form>
+          {% endfor %}
+        </div>
+      </div>
+    </details>
+
+    <dialog id="assignment-dialog" aria-labelledby="assignment-title" data-rest-session="{{ state.settings.rest_session }}">
+      <form method="post" action="{{ page_url }}">
+        {{ fields() }}
+        <input type="hidden" name="entry">
+        <input type="hidden" name="occurrence">
+        <div class="duty-section-heading">
+          <h2 id="assignment-title">Assignment</h2>
+          <button type="button" class="btn btn-ghost btn-sm" data-close-dialog aria-label="Close assignment">×</button>
+        </div>
+        <div class="duty-dialog-fields">
+          <label class="field">Type
+            <select class="form-control" name="kind">
+              {% for value, label in duty.KINDS.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="field" data-duty-only>Duty column
+            <select class="form-control" name="duty_column">
+              {% for column in state.columns %}<option value="{{ column.id }}">{{ column.name }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="field">Surgeon
+            <select class="form-control" name="member" required>
+              <option value="">Select surgeon</option>
+              {% for person in roster.members %}
+                <option value="{{ person.id }}" data-start="{{ person.start or '' }}" data-end="{{ person.archived or '' }}">{{ person.name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="field">Session
+            <select class="form-control" name="session">
+              {% for session in duty.SESSIONS %}<option>{{ session }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="field" data-edit-scope hidden>Apply changes to
+            <select class="form-control" name="scope">
+              <option value="once">This occurrence</option>
+              <option value="future">This and following occurrences</option>
+              <option value="series">Entire series</option>
+            </select>
+          </label>
+          <label class="field">Date
+            <input class="form-control" type="date" name="date" required>
+          </label>
+          <label class="field" data-duty-only>Repeat
+            <select class="form-control" name="repeat">
+              {% for value, label in duty.REPEATS.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="field" data-repeat-end hidden>Repeat through (optional)
+            <input class="form-control" type="date" name="end">
+          </label>
+        </div>
+        <p class="subtle" data-repeat-description hidden></p>
+        <p class="duty-warning" data-assignment-conflicts hidden></p>
+        <p class="subtle" data-assignment-alternatives hidden></p>
+        <div class="duty-actions">
+          <button class="btn btn-danger" type="submit" name="action" value="delete" data-delete-assignment formnovalidate hidden>Remove</button>
+          <button class="btn btn-primary" type="submit" name="action" value="assignment">Save assignment</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="member-dialog" aria-labelledby="add-member-title">
+      <form method="post" action="{{ page_url }}">
+        {{ fields('add_member') }}
+        <div class="duty-section-heading">
+          <h2 id="add-member-title">Add duty-only surgeon</h2>
+          <button type="button" class="btn btn-ghost btn-sm" data-close-dialog aria-label="Close add surgeon">×</button>
+        </div>
+        <div class="duty-dialog-fields">
+          <label class="field">Name <input class="form-control" name="name" maxlength="80" required></label>
+          <label class="field">Manpower level
+            <select class="form-control" name="group" required>
+              <option value="">Select level</option>
+              {% for group, label in duty.GROUPS.items() %}<option value="{{ group }}">{{ label }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="field">Start date <input class="form-control" type="date" name="start" value="{{ month.isoformat() }}" required></label>
+        </div>
+        <button class="btn btn-primary" type="submit">Add to Team {{ team }}</button>
+      </form>
+    </dialog>
+
+    {% for person in roster.members %}
+      <dialog id="profile-{{ person.id }}" aria-labelledby="profile-title-{{ person.id }}">
+        <form method="post" action="{{ page_url }}">
+          {{ fields('profile') }}
+          <input type="hidden" name="member" value="{{ person.id }}">
+          <div class="duty-section-heading">
+            <h2 id="profile-title-{{ person.id }}">{{ person.name }}</h2>
+            <button type="button" class="btn btn-ghost btn-sm" data-close-dialog aria-label="Close member settings">×</button>
+          </div>
+          <label class="field">Manpower level
+            <select class="form-control" name="group">
+              {% if not person.extra %}
+                <option value="default" {% if not state.profiles.get(person.id, {}).get('group') %}selected{% endif %}>Use call eligibility</option>
+              {% endif %}
+              {% for group, label in duty.GROUPS.items() %}
+                <option value="{{ group }}" {% if (person.extra and person.group == group) or state.profiles.get(person.id, {}).get('group') == group %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <fieldset>
+            <legend>Compensatory leave weekdays</legend>
+            {{ weekday_preferences(person.weekdays, true) }}
+          </fieldset>
+          <button class="btn btn-primary" type="submit">Save member settings</button>
+        </form>
+        {% if person.extra %}
+          <form method="post" action="{{ page_url }}" class="duty-fields duty-archive">
+            {{ fields('archive') }}
+            <input type="hidden" name="member" value="{{ person.id }}">
+            <label class="field">Archive from date
+              <input class="form-control" type="date" name="archive_date" min="{{ person.start }}"
+                     value="{{ person.archived or ([today.isoformat(), person.start]|max) }}" required>
+            </label>
+            <button class="btn btn-ghost" type="submit">Archive surgeon</button>
+          </form>
+        {% endif %}
+      </dialog>
+    {% endfor %}
+  </div>
+{% endblock %}
